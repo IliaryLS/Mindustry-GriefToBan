@@ -3,7 +3,7 @@
 // 编码约束：本文件会被 Mindustry 的 Rhino 加载，只允许 ES5 写法（var / function），
 // 禁止正则字面量（Rhino 构造期会 FAILED ASSERTION: invalid bytecode），一律手写字符扫描。
 
-var VERSION = "0.1.8";
+var VERSION = "0.1.9";
 var P = "grief-to-ban.";
 
 // 设置键（存进 Core.settings）
@@ -467,7 +467,7 @@ function textBan(name, reason) {
 }
 
 function textWatchAdd(name) {
-    return textPrefix() + COLOR.warn + "已加入观察名单：" + COLOR.plain + safeName(name);
+    return textPrefix() + COLOR.warn + "已加入观察：" + COLOR.plain + safeName(name);
 }
 
 function textKick(name, reason) {
@@ -479,15 +479,15 @@ function textWarn(name, reason) {
 }
 
 function textSpectate(name, reason) {
-    return textPrefix() + COLOR.warn + "已把 " + COLOR.plain + safeName(name) + COLOR.warn + " 转为旁观：" + (reason == null ? "" : String(reason));
+    return textPrefix() + COLOR.warn + "已将 " + COLOR.plain + safeName(name) + COLOR.warn + " 转为旁观：" + (reason == null ? "" : String(reason));
 }
 
 function textVoteWatch(name) {
-    return textPrefix() + COLOR.info + safeName(name) + " 正在被投票踢出，先转为旁观。";
+    return textPrefix() + COLOR.info + safeName(name) + " 正在被投票踢出，暂转旁观。";
 }
 
 function textVoteBack(name) {
-    return textPrefix() + COLOR.info + "投票结束，" + safeName(name) + " 回到原队伍。";
+    return textPrefix() + COLOR.info + "投票结束，" + safeName(name) + " 已恢复原队伍。";
 }
 
 function textInfo(s) {
@@ -496,13 +496,13 @@ function textInfo(s) {
 
 // 行为原因（写进黑名单 reason 字段，也广播给全服）
 var REASON = {
-    interact: "短时间大量交互/指挥",
-    virus: "放置病毒逻辑（@this 自复制）",
-    reactorNear: "钍堆离核心太近",
-    reactorBoom: "钍堆在烧钍、没通冷冻液（随时会炸）",
-    blastGen: "涡轮/火电里装着爆混",
-    afk: "附身单位 AFK 过久",
-    firstBreak: "进服后第一个动作就是拆建筑",
+    interact: "高频恶意交互",
+    virus: "自复制病毒逻辑",
+    reactorNear: "钍堆离核心过近",
+    reactorBoom: "企图引爆钍反",
+    blastGen: "发电机装入爆混",
+    afk: "附身单位挂机",
+    firstBreak: "进服首动拆建筑",
     lang: "语言黑名单"
 };
 

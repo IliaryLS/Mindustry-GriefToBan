@@ -14,7 +14,7 @@ var LABEL_W = 128;
 var LIST_MAX = 30;
 var DEF_THEME = "8abcd1";
 var DEF_EMPH = "ffd37f";
-var MANUAL_REASON = "设置界面手动拉黑";
+var MANUAL_REASON = "手动拉黑";
 
 // build 时填进来的上下文（重建时整个覆盖）
 var T = null;
@@ -402,8 +402,8 @@ function buildTitle(st){
         } catch(e5){ }
         addRow(row);
     }
-    descLine("基于 uid 的黑名单：进黑名单的玩家直接转成旁观（队伍 0），不能再操作任何东西。");
-    descLine("移出黑名单只有两条路 —— 把对方设为管理员（下次 tick 自动移出），或在下面的「名单管理」里手动移出。");
+    descLine("拉黑玩家进服自动转旁观（队伍 0）。");
+    descLine("设为管理员或在此处手动移出即可恢复。");
 }
 
 // ---------------------------------------------------------------- 1. 总开关
@@ -411,16 +411,15 @@ function buildTitle(st){
 function buildMaster(c){
     section("总开关");
     checkRow("启用 Grief to Ban", c.enable === true, L.KEYS.enable,
-        "关掉后本插件的检测与自动处置全部停跑，名单仍保留；再打开即时生效。");
+        "关闭后暂停检测与处置，保留现有配置与名单。");
 }
 
 // ---------------------------------------------------------------- 2. 游戏默认黑名单
 
 function buildVanilla(c, st){
     section("游戏默认黑名单");
-    checkRow("同时写进游戏自己的封禁列表（banPlayerID）", c.vanillaBan === true, L.KEYS.vanillaBan,
-        "启用后黑名单写进游戏封禁列表，不再由本插件单独维护旁观；被原版封禁的玩家进服直接被拒。"
-        + "关掉时只由本插件把名单里的人切成旁观（队伍 0）。");
+    checkRow("同步写入原版封禁列表（banPlayerID）", c.vanillaBan === true, L.KEYS.vanillaBan,
+        "同步写入原版封禁列表（进服直接拒绝），不再仅作旁观处理。");
     var n = 0;
     try { n = L.toInt(st.vanillaBanN, 0); } catch(e){ n = 0; }
     if(n > 0) subLine("当前有 " + n + " 个黑名单玩家同时被游戏封禁，可在下面名单里逐个「解除游戏封禁」。");
@@ -430,7 +429,7 @@ function buildVanilla(c, st){
 
 function buildLangs(c){
     section("特定语言");
-    descLine("按玩家的客户端语言（player.locale）命中；命中后按下面选的模式处理。");
+    descLine("按客户端语言自动拉黑或加入观察。");
 
     // 模式三选一
     var row = newRow();
@@ -458,7 +457,7 @@ function buildLangs(c){
         }
         addRow(row);
     }
-    subLine("选「观察对象」时，下面的「成员」只指观察名单里的人：其他玩家一律不管，只有名单里的人才会被按行为规则处置。");
+    subLine("仅观察名单内的玩家触发下方行为规则。");
 
     // 语言 chips（每行 4 个，用 mk() 的子表排）
     var sel = [];
@@ -518,7 +517,7 @@ function buildLangs(c){
         }
         addRow(frow);
     }
-    subLine("逗号分隔，例如 zh_cn,en；上面点选的语言会自动同步到这个框里。");
+    subLine("逗号分隔（如 zh_cn,en），与上方选项双向同步。");
 }
 
 // ---------------------------------------------------------------- 4. 行为黑名单
@@ -549,53 +548,46 @@ function behaviorRow(c, key, label, expl){
 
 function buildBehaviors(c){
     section("行为黑名单");
-    descLine("七项可以逐项开关；勾上的项在检测到后按每项下面写的方式处理（拉黑 = 转旁观并广播通告）。");
+    descLine("七项勾选启用；触发后拉黑（转旁观）或警告。");
 
-    // ① 短时间多次交互 / 指挥大量单位
-    behaviorRow(c, "interact", "短时间多次交互 / 指挥大量单位",
-        "拉黑 + 通告：同一玩家在窗口时间内超过次数阈值就判定为恶意操作。");
+    // ① 短时间高频交互
+    behaviorRow(c, "interact", "短时间高频交互",
+        "拉黑：窗口时间内配置、控单位或指挥达到次数上限（不含正常建造）。");
     numRow("次数阈值", c.thInteractCount, L.KEYS.thInteractCount, 3, 500, "次");
     numRow("窗口长度", c.thInteractWindow, L.KEYS.thInteractWindow, 2, 120, "秒");
-    var cnt = 0, win = 0;
-    try { cnt = L.toInt(c.thInteractCount, 0); } catch(e1){ cnt = 0; }
-    try { win = L.toInt(c.thInteractWindow, 0); } catch(e2){ win = 0; }
-    subLine("当前规则：" + win + " 秒内交互/指挥达到 " + cnt + " 次即处置。本版没有专门的「指挥大量单位」事件，"
-        + "按建造、配置、控单位、指挥方块的事件数近似。");
 
-    // ② 病毒逻辑
-    behaviorRow(c, "virus", "放置病毒逻辑（config = @this）",
-        "停用该逻辑方块 + 拉黑 + 通告：判据是 ucontrol build ... @this 自复制。");
+    // ② 自复制病毒逻辑
+    behaviorRow(c, "virus", "自复制病毒逻辑",
+        "清空逻辑并拉黑（检测 ucontrol build ... @this）。");
 
     // ③ 钍堆离核心过近
-    behaviorRow(c, "reactorNear", "钍堆离核心过近", "警告 + 通告：只提醒不处置，留给玩家自己搬走。");
+    behaviorRow(c, "reactorNear", "钍堆离核心过近", "仅全服警告，不拉黑。");
     numRow("距离阈值", c.thReactorNear, L.KEYS.thReactorNear, 1, 200, "格");
 
-    // ④ 钍堆在烧钍（热量会涨）
-    behaviorRow(c, "reactorBoom", "钍堆在烧钍、没通冷冻液",
-        "停用 + 拉黑 + 通告。把钍取空或通入冷冻液后自动恢复 —— 不再用「热量归零」当判据（钍还在时热量降下来就会再涨，会来回跳）。");
+    // ④ 企图引爆钍反
+    behaviorRow(c, "reactorBoom", "企图引爆钍反",
+        "停用并拉黑；取空钍或通入冷冻液后自动恢复。");
 
-    // ⑤ 涡轮 / 火电里装着爆混
-    behaviorRow(c, "blastGen", "涡轮 / 火电里装着爆混",
-        "只停用，不清空爆混；同一个方块只提示与拉黑一次，玩家再打开就静默再停。");
+    // ⑤ 发电机装入爆混
+    behaviorRow(c, "blastGen", "发电机装入爆混",
+        "停用并拉黑（保留物品，重复开启静默再停）。");
 
-    // ⑥ 附身单位 AFK
-    behaviorRow(c, "afk", "附身单位 AFK（@shootx @shooty 不动）",
-        "踢出 + 通告：附身单位在阈值时间内坐标没变化就判定为挂机。");
+    // ⑥ 附身单位挂机
+    behaviorRow(c, "afk", "附身单位挂机（AFK）",
+        "踢出：附身单位在设定时间内无任何操作。");
     numRow("AFK 阈值", c.afkMinutes, L.KEYS.afkMinutes, 1, 120, "分钟");
 
-    // ⑦ 进服后第一个动作就是拆建筑
-    behaviorRow(c, "firstBreak", "进服后的第一件事就是拆建筑",
-        "拆除一开始就判（不用等拆完），当场把被拆的方块按原样放回去（方块、朝向、配置、血量、"
-        + "里面的物品与液体）。只判「还没做过任何别的事」的人；先建方块、改配置、控单位或指挥过的都不算。"
-        + "时间窗沿用上面「多次交互」那个秒数：进服很久以后才拆的不算第一件事。");
+    // ⑦ 进服首动即拆建筑
+    behaviorRow(c, "firstBreak", "进服首动即拆建筑",
+        "立即拉黑并完整还原建筑（含配置、物品与液体）；仅限进服后「多次交互」时间窗内的首个动作。");
 }
 
 // ---------------------------------------------------------------- 5. votekick
 
 function buildVotekick(c){
     section("/vote kick");
-    checkRow("投票踢人期间把目标转为旁观", c.votekick === true, L.KEYS.votekick,
-        "有人发起投票就把被投票的玩家切成队伍 0，投票结束（通过或否决）自动恢复原队伍。");
+    checkRow("投票踢人期间将目标转为旁观", c.votekick === true, L.KEYS.votekick,
+        "投票期间将目标暂转旁观，结束自动恢复原队伍。");
 }
 
 // ---------------------------------------------------------------- 6. 名单管理
@@ -754,7 +746,7 @@ function buildLists(c, st){
     try { wn = L.toInt(wl.length, 0); } catch(e3){ wn = 0; }
     miniHead("观察名单（" + wn + "）");
     if(wn === 0){
-        subLine("观察名单是空的。选「观察对象」模式时，只有这里的人会被按行为规则处置。");
+        subLine("观察名单为空。");
     } else {
         var wlim = wn > LIST_MAX ? LIST_MAX : wn;
         for(var j = 0; j < wlim; j++) watchRow(wl[j]);
@@ -770,7 +762,7 @@ function buildLists(c, st){
     try { vanillaN = L.toInt(st.vanillaBanN, 0); } catch(e6){ vanillaN = 0; }
     miniHead("黑名单（" + bn + "）");
     if(bn === 0){
-        subLine("黑名单是空的。");
+        subLine("黑名单为空。");
     } else {
         var blim = bn > LIST_MAX ? LIST_MAX : bn;
         for(var k = 0; k < blim; k++) blacklistRow(bl[k], vanillaN);
@@ -825,7 +817,7 @@ function buildMaintenance(c){
     }
 
     checkRow("启动时自动检查更新", c.updateCheck === true, L.KEYS.updateCheck,
-        "开着时进服后在后台静默检查一次；关掉只能手动点下面的按钮。");
+        "进服时后台静默检查一次。");
 
     var urow = newRow();
     if(!nil(urow)){
@@ -857,7 +849,6 @@ function buildMaintenance(c){
         }
         addRow(urow);
     }
-    subLine("检查更新失败只在这里显示原因，不会打断游戏；仓库地址填 GitHub 上的 owner/repo 页面。");
 
     var rrow = newRow();
     if(!nil(rrow)){
@@ -908,7 +899,7 @@ function buildMaintenance(c){
             b3 = lrow.button("查看日志", act(function(){
                 try {
                     var t = API.logText();
-                    if(txt(t) === "") notice("日志还是空的（没有扫描过）。");
+                    if(txt(t) === "") notice("日志为空。");
                     else notice(t);
                 } catch(e){ notice("读日志失败：" + e); }
             }, "查看日志"));
@@ -932,7 +923,7 @@ function buildMaintenance(c){
         }
         addRow(lrow);
     }
-    subLine("行为拦截没反应时先看「诊断信息」：里面有房主判定、扫描到的钍堆/逻辑数量、名单条数。");
+    subLine("异常时查看「诊断信息」核对权限与扫描计数。");
 }
 
 // ---------------------------------------------------------------- 8. 外观（双色）
@@ -1011,11 +1002,10 @@ function colorRow(label, key, curHex, defHint, expl){
 function buildColors(c){
     section("外观");
     colorRow("主体色", L.KEYS.theme, txt(c.theme), DEF_THEME,
-        "标题、分隔线、选中项用的颜色。写 6 位十六进制（例如 " + DEF_THEME + "），留空 = 用默认值。");
+        "标题、分隔线与选中项颜色（6 位十六进制，留空恢复默认）。");
     colorRow("强调色", L.KEYS.emph, txt(c.emph), DEF_EMPH,
-        "名单小标题、说明图标、选中标记用的颜色。写 6 位十六进制（例如 " + DEF_EMPH + "），留空 = 用默认值。");
-    subLine("输入框填满 6 位十六进制才生效（例如 " + DEF_THEME + "，# 可省略）；色块显示当前颜色，"
-        + "取不到图标资源时不显示色块。「默认」写回空串，回到插件内置配色。");
+        "小标题、提示图标与选中标记颜色（6 位十六进制，留空恢复默认）。");
+    subLine("输入 6 位十六进制色值（如 " + DEF_THEME + "，# 可省），留空恢复默认。");
 }
 
 // ---------------------------------------------------------------- 入口

@@ -562,7 +562,7 @@ function checkVirus(b, p) {
     if (key !== "") GTB_VIRUS[key] = true;
     disableLogic(b);
     dbg("virus disabled " + key + " by=" + (p == null ? "-" : nameOf(p)));
-    broadcast(LIB.textInfo("已停用一处自复制逻辑（" + (key === "" ? "?" : key) + "）"));
+    broadcast(LIB.textInfo("已停用 (" + (key === "" ? "?" : key) + ") 病毒逻辑。"));
     if (p == null || targetOf(p) !== "target") return true;
     punish(p, LIB.REASON.virus);
     return true;
@@ -599,8 +599,8 @@ function checkReactorNear(b, p) {
     if (d < 0) return;
     if (d > cfg0.thReactorNear) return;
     var dist = Math.round(d * 10) / 10;
-    broadcast(LIB.textWarn(nameOf(p), LIB.REASON.reactorNear + "：离核心 " + dist + " 格（上限 " + cfg0.thReactorNear + " 格）"));
-    try { p.sendMessage(LIB.textWarn(nameOf(p), "钍堆离核心太近（" + dist + " 格 < " + cfg0.thReactorNear + " 格），请挪远。")); } catch (e) { }
+    broadcast(LIB.textWarn(nameOf(p), LIB.REASON.reactorNear + "（" + dist + " 格 < " + cfg0.thReactorNear + " 格）"));
+    try { p.sendMessage(LIB.textWarn(nameOf(p), "钍堆离核心过近（" + dist + " 格 < " + cfg0.thReactorNear + " 格），请挪远。")); } catch (e) { }
 }
 
 // ---------------------------------------------------------------- 反射
@@ -892,7 +892,7 @@ function firstBreakBegin(e, p) {
     try { back = restoreTile(t, snap, true); } catch (e4) { back = false; }
     if (back) {
         if (key !== "") delete GTB_BREAK[key];
-        broadcast(LIB.textInfo("已把 " + nm + " 拆掉的建筑放回原处。"));
+        broadcast(LIB.textInfo("已还原 (" + key + ") 被拆建筑。"));
     }
     return back;
 }
@@ -913,7 +913,7 @@ function firstBreakCheck(e, p) {
         return;
     }
     try { snap = tileSnapshot(t); } catch (e2) { snap = null; }
-    var nm = nameOf(p);
+    var key = tileKey(t);
     firstClear(p);
     punish(p, LIB.REASON.firstBreak);
     if (snap == null) return;
@@ -921,7 +921,7 @@ function firstBreakCheck(e, p) {
     Packages.arc.Core.app.post(function () {
         try {
             if (restoreTile(t, snap)) {
-                broadcast(LIB.textInfo("已把 " + nm + " 拆掉的建筑放回原处。"));
+                broadcast(LIB.textInfo("已还原 (" + key + ") 被拆建筑。"));
             }
         } catch (e3) { logErr("restore post: " + e3); }
     });
@@ -982,7 +982,7 @@ function punishBuilder(owner, reason, extra) {
         if (op != null) {
             if (isAdmin(op)) {
                 dbg("owner is admin, skip punish: " + nameOf(op));
-                broadcast(LIB.textInfo("建造者是管理员 " + nameOf(op) + "，只停用不拉黑。" + msg));
+                broadcast(LIB.textInfo("建造者为管理员 " + nameOf(op) + "，仅停用。" + msg));
                 return;
             }
             punish(op, reason);
@@ -997,42 +997,38 @@ function punishBuilder(owner, reason, extra) {
     if (msg !== "") broadcast(LIB.textInfo(msg));
 }
 
-// 单个钍堆：由 watchStep 每秒对登记表里调用（不再自己遍历全图）
+// 单个钍堆：由 watchStep 在每轮观察里调用（只走观察表，不再扫全图）
 function stepReactor(b, key) {
     var cfg0 = cfg();
-    {
-        var rec = GTB_REACTORS[key];
-        // heat 是 0..1 的比例（NuclearReactor 里 heat >= 0.999 就 kill()），不是绝对值
-        var heat = readNum(b, "heat", 0);
-        GTB.stat.reactors = GTB.stat.reactors + 1;
-        if (heat > 0.0001) GTB.stat.hot = GTB.stat.hot + 1;
-        var on = getEnabled(b) === true;
-        if (cfg0.bh.reactorBoom && heat > 0.0001) {
-            if (rec == null) {
-                var off = setEnabled(b, false);
-                GTB_REACTORS[key] = { byUs: off === true };
-                var pct = Math.round(heat * 1000) / 10;
-                var where0 = "第 " + LIB.toInt(key.split(",")[0], 0) + "," + LIB.toInt(key.split(",")[1], 0) + " 格";
-                dbg("reactor off " + key + " heat=" + pct + "% setEnabled=" + off + " owner=" + (GTB.builders[key] == null ? "-" : GTB.builders[key].name));
-                punishBuilder(GTB.builders[key], LIB.REASON.reactorBoom + "（热量 " + pct + "%）",
-                    "已停用" + where0 + "的钍堆：把钍取空或通入冷冻液后会自动恢复。");
-            } else if (on) {
-                // 玩家又把它打开了：再停一次，但不重复通告、不重复拉黑
-                setEnabled(b, false);
-                dbg("reactor re-off " + key);
-            }
-            return;
+    var rec = GTB_REACTORS[key];
+    // heat 是 0..1 的比例（NuclearReactor 里 heat >= 0.999 就 kill()），不是绝对值
+    var heat = readNum(b, "heat", 0);
+    if (heat > 0.0001) GTB.stat.hot = GTB.stat.hot + 1;
+    var on = getEnabled(b) === true;
+    if (cfg0.bh.reactorBoom && heat > 0.0001) {
+        if (rec == null) {
+            var off = setEnabled(b, false);
+            GTB_REACTORS[key] = { byUs: off === true };
+            var pct = Math.round(heat * 1000) / 10;
+            dbg("reactor off " + key + " heat=" + pct + "% setEnabled=" + off + " owner=" + (GTB.builders[key] == null ? "-" : GTB.builders[key].name));
+            punishBuilder(GTB.builders[key], LIB.REASON.reactorBoom + "（热量 " + pct + "%）",
+                "已停用 (" + key + ") 钍堆（取空钍或通冷液后恢复）。");
+        } else if (on) {
+            // 玩家又把它打开了：再停一次，但不重复通告、不重复拉黑
+            setEnabled(b, false);
+            dbg("reactor re-off " + key);
         }
-        // 不再升温：只恢复「我们自己停的」，而且要先满足安全条件
-        if (rec != null && rec.byUs === true && !on) {
-            if (reactorSafe(b)) {
-                setEnabled(b, true);
-                delete GTB_REACTORS[key];
-                dbg("reactor restored " + key + " heat=" + Math.round(heat * 1000) / 10 + "%");
-            } else if (rec.waiting !== true) {
-                rec.waiting = true;
-                dbg("reactor held " + key + " (thorium left, no cryo)");
-            }
+        return;
+    }
+    // 不再升温：只恢复「我们自己停的」，而且要先满足安全条件
+    if (rec != null && rec.byUs === true && !on) {
+        if (reactorSafe(b)) {
+            setEnabled(b, true);
+            delete GTB_REACTORS[key];
+            dbg("reactor restored " + key + " heat=" + Math.round(heat * 1000) / 10 + "%");
+        } else if (rec.waiting !== true) {
+            rec.waiting = true;
+            dbg("reactor held " + key + " (thorium left, no cryo)");
         }
     }
 }
@@ -1048,17 +1044,15 @@ function handleBlastGen(b, name, key) {
     }
     var off = setEnabled(b, false);
     GTB_GENS[key] = { byUs: off === true };
-    var where = "第 " + LIB.toInt(key.split(",")[0], 0) + "," + LIB.toInt(key.split(",")[1], 0) + " 格";
     var lab = genLabel(name);
     dbg("gen off " + key + " " + name + " setEnabled=" + off + " owner=" + (GTB.builders[key] == null ? "-" : GTB.builders[key].name));
-    punishBuilder(GTB.builders[key], LIB.REASON.blastGen + "（" + where + "的" + lab + "）",
-        "已停用" + where + "的" + lab + "：爆混不用清，保持停用就不会再提示。");
+    punishBuilder(GTB.builders[key], LIB.REASON.blastGen + "（(" + key + ") " + lab + "）",
+        "已停用 (" + key + ") " + lab + "（含爆混）。");
     return true;
 }
 
 // 单个爆混发电机：同样由 watchStep 调用
 function stepGen(b, name, key) {
-    GTB.stat.gens = GTB.stat.gens + 1;
     var count = itemCount(b, Items.blastCompound);
     var rec = GTB_GENS[key];
     if (count <= 0) {
@@ -1091,7 +1085,7 @@ function tickAfk(now) {
             delete GTB.afk[uuid];
             var nm = nameOf(p);
             try { p.kick(Packages.mindustry.net.Packets.KickReason.kick); } catch (e3) { logErr("踢出失败：" + e3); }
-            broadcast(LIB.textKick(nm, LIB.REASON.afk + "：" + cfg0.afkMinutes + " 分钟没瞄准"));
+            broadcast(LIB.textKick(nm, LIB.REASON.afk + "（" + cfg0.afkMinutes + " 分钟无操作）"));
         }
     });
 }
@@ -1150,7 +1144,7 @@ function tickVote() {
     var t = null;
     try { t = target.team(); } catch (e4) { t = null; }
     GTB.vote = { uuid: uuid, name: nameOf(target), team: t };
-    if (toDerelict(target, "投票踢出期间先旁观", true)) {
+    if (toDerelict(target, "投票踢出期间暂转旁观", true)) {
         broadcast(LIB.textVoteWatch(nameOf(target)));
     }
 }
@@ -1168,8 +1162,8 @@ function tickAdmins() {
         // 关键：拉黑时被转成了旁观，光移出黑名单人还站在队伍 0 —— 看起来就像「没移出」
         var back = hadTeam ? restoreTeam(p) : false;
         dbg("admin promoted " + nameOf(p) + " banned=" + banned + " team=" + back);
-        broadcast(LIB.textInfo("管理员 " + nameOf(p) + " 已移出黑名单" + (back ? "，并恢复到他原来的队伍" : "") + "。"));
-        try { p.sendMessage(LIB.textInfo("你已是管理员：已从 Grief to Ban 黑名单移出" + (back ? "，并恢复到你原来的队伍" : "") + "。")); } catch (e) { }
+        broadcast(LIB.textInfo("管理员 " + nameOf(p) + " 已移出黑名单" + (back ? "并恢复队伍" : "") + "。"));
+        try { p.sendMessage(LIB.textInfo("你已是管理员，已移出黑名单" + (back ? "并恢复队伍" : "") + "。")); } catch (e) { }
         try { uiApi.rebuild(); } catch (e2) { }
     });
 }
@@ -1190,9 +1184,9 @@ function onJoin(p) {
     }
     if (isBanned(uuid)) {
         var e = LIB.findEntry(cfg0.blacklist, uuid);
-        var reason = e == null ? "在黑名单中" : LIB.trimStr(e.reason);
-        if (toDerelict(p, "黑名单：" + reason)) {
-            broadcast(LIB.textSpectate(nameOf(p), "黑名单：" + reason));
+        var reason = e == null ? "黑名单" : LIB.trimStr(e.reason);
+        if (toDerelict(p, reason)) {
+            broadcast(LIB.textSpectate(nameOf(p), reason));
         }
         return;
     }
@@ -1250,15 +1244,15 @@ function onBuildEnd(e) {
         if (pend != null) {
             // begin 时已经判过（人已拉黑）：只负责把方块放回去
             if (kEnd !== "") delete GTB_BREAK[kEnd];
-            (function (tt, sp, nm) {
+            (function (tt, sp, kk) {
                 Packages.arc.Core.app.post(function () {
                     try {
                         if (restoreTile(tt, sp)) {
-                            broadcast(LIB.textInfo("已把 " + nm + " 拆掉的建筑放回原处。"));
+                            broadcast(LIB.textInfo("已还原 (" + kk + ") 被拆建筑。"));
                         }
                     } catch (e5) { logErr("restore post: " + e5); }
                 });
-            })(tEnd, pend.snap, pend.name);
+            })(tEnd, pend.snap, kEnd);
             return;
         }
         var pb = null;
@@ -1277,18 +1271,16 @@ function onBuildEnd(e) {
     var b = null;
     try { b = e.tile == null ? null : e.tile.build; } catch (e2) { b = null; }
     if (b == null) return;
+    var bk = tileKey(e.tile);
+    if (bk !== "") watchAdd(b, bk);
     if (isLogicBuild(b)) {
-        try { delete GTB_VIRUS[tileKey(e.tile)]; } catch (e9) { }
+        try { delete GTB_VIRUS[bk]; } catch (e9) { }
         checkVirus(b, p);
     }
     var bname = "";
     try { bname = blockNameOf(b); } catch (e3) { bname = ""; }
     // 建造者要记全：钍堆、爆混发电机的处置都得追得到人（原来只记钍堆，所以发电机没人被拉黑）
-    var bk = tileKey(e.tile);
-    // 登记进监视表（钍堆 / 爆混机 / 逻辑块）。只有这三类会被处置，也只有它们需要记建造者：
-    // 以前所有方块都记，铺线久了表只涨不消，拆掉也不清。
-    var wk = watchAdd(b, bk);
-    if (wk !== "" && bk !== "" && p != null) {
+    if (bk !== "" && p != null) {
         GTB.builders[bk] = { uuid: uuidOf(p), name: nameOf(p) };
     }
     if (bname === "thorium-reactor") { try { checkReactorNear(b, p); } catch (e4) { } }
@@ -1311,34 +1303,25 @@ function onConfig(e) {
             var b = null;
             try { b = e.tile == null ? null : e.tile.build; } catch (e2) { b = null; }
             if (b != null) {
-                // 配置变化也顺手续上登记（逻辑块改代码 / 发电机被塞爆混）
-                try { watchAdd(b, tileKey(e.tile)); } catch (eW) { }
-                if (isLogicBuild(b)) { try { delete GTB_VIRUS[tileKey(e.tile)]; } catch (e9) { } checkVirus(b, p); }
+                var ck = tileKey(e.tile);
+                if (ck !== "") watchAdd(b, ck);
+                if (isLogicBuild(b)) { try { delete GTB_VIRUS[ck]; } catch (e9) { } checkVirus(b, p); }
                 if (blockNameOf(b) === "thorium-reactor") {
-                    GTB.builders[tileKey(e.tile)] = { uuid: uuidOf(p), name: nameOf(p) };
+                    GTB.builders[ck] = { uuid: uuidOf(p), name: nameOf(p) };
                     checkReactorNear(b, p);
                 }
                 var bname2 = "";
                 try { bname2 = blockNameOf(b); } catch (eB) { bname2 = ""; }
                 if (isBlastGenName(bname2)) {
-                    var gk = tileKey(e.tile);
-                    if (gk !== "") {
-                        if (p != null) GTB.builders[gk] = { uuid: uuidOf(p), name: nameOf(p) };
+                    if (ck !== "") {
+                        if (p != null) GTB.builders[ck] = { uuid: uuidOf(p), name: nameOf(p) };
                         // 不清空爆混，只停用；同一个方块只提示 / 拉黑一次
-                        if (itemCount(b, Items.blastCompound) > 0) handleBlastGen(b, bname2, gk);
+                        if (itemCount(b, Items.blastCompound) > 0) handleBlastGen(b, bname2, ck);
                     }
                 }
             }
         }
     }
-}
-
-// 方块被拆掉：从监视表、处置记录、建造者表里一并抹掉（表只涨不消会更糟）
-function onBuildDestroy(e) {
-    var t = null;
-    try { t = e.tile; } catch (e1) { return; }
-    if (t == null) return;
-    watchDrop(tileKey(t));
 }
 
 // 游戏默认封禁列表（vanillaBan 打开时以它为准）：每轮扫描缓存一次 uuid 集合
@@ -1362,12 +1345,10 @@ function refreshVanBan() {
 var GTB_VIRUS = {};
 
 function stepLogic(b, key) {
-    GTB.stat.logic = GTB.stat.logic + 1;
+    if (GTB_VIRUS[key] === true) return;
     var code = "";
     try { code = b.code == null ? "" : String(b.code); } catch (e3) { return; }
-    // 代码被改干净就把「已处置」标记清掉：否则同一块以后再被注入也不会再报
-    if (!isVirusCode(code)) { if (GTB_VIRUS[key] === true) delete GTB_VIRUS[key]; return; }
-    if (GTB_VIRUS[key] === true) return;
+    if (!isVirusCode(code)) return;
     GTB.stat.virus = GTB.stat.virus + 1;
     var owner = GTB.builders[key];
     var op = owner == null ? null : playerByUuid(owner.uuid);
@@ -1376,19 +1357,14 @@ function stepLogic(b, key) {
     if (owner != null && op == null) addBlacklist(owner.uuid, owner.name, LIB.REASON.virus, true);
 }
 
-// ---- 监视表（v0.1.4）：事件增量维护 + 滚动兜底 ----
-// 用户问过「什么东西需要全图扫描」。三处检查（钍堆热量 / 发电机里的爆混 / 自复制逻辑）
-// 盯的是**随时间变化的状态**，原版没有对应事件：ConfigEvent 只在玩家点配置时触发
-// （InputHandler.java:729），物品进出、热量累积、逻辑代码被远程改都不发事件 ——
-// 所以「检查」只能轮询。但「有哪些方块」不该每秒全图找，拆成三层：
-//   ① 世界载入播种一遍（一次性 ~3 ms）；
-//   ② BlockBuildEndEvent / ConfigEvent 登记、BlockDestroyEvent 注销；
-//   ③ 每 tick 滚动看 64 个（≈30 秒扫完 8311 方块，单 tick <0.05 ms），兜住
-//      world processor setblock / 模组直接改世界 / 事件漏发。
-// 结果：每秒真正被检查的方块从全图 8311 降到登记表里的 100~200 个。
+// ---- 事件驱动观察表：只盯「有可能出事」的三类方块 ----
+// v160 里有 BlockBuildEndEvent / BlockDestroyEvent / Building.isValid，
+// 但钍堆升温、发电机塞进爆混、网络改逻辑代码不会抛事件，世界处理器也会直接 setblock。
+// 所以「有哪些目标」用事件 + 慢速增量补漏维护；「状态怎样」每秒只遍历这三张小表（几十~几百个），
+// 不再每秒遍历整个 Groups.build（大地图 8000+ 个建筑）。
 var GTB_WATCH = { react: {}, gen: {}, logic: {} };
-var GTB_SWEEP = { i: 0, per: 64, rounds: 0 };
-var GTB_PERF = { scan: 0, worst: 0, builds: 0, sweep: 0, sweepWorst: 0, watch: 0 };
+var GTB_SWEEP = { i: 0, budget: 64, rounds: 0 };
+var GTB_PERF = { scan: 0, worst: 0, builds: 0 };
 var GTB_PUNISH = { n: 0, max: 6 };
 
 function nowNanos() {
@@ -1399,22 +1375,20 @@ function tileKeyOf(b, i) {
     try { return b.tile.x + "," + b.tile.y; } catch (e) { return "?" + i; }
 }
 
-// 这个方块归哪张表（react/gen/logic），不是我们要盯的就返回 ""
 function watchKind(b) {
     if (b == null) return "";
     var name = "";
-    try { name = blockNameOf(b); } catch (e) { return ""; }
+    try { name = blockNameOf(b); } catch (e) { name = ""; }
     if (name === "thorium-reactor") return "react";
     if (isBlastGenName(name)) return "gen";
-    try { if (isLogicBuild(b)) return "logic"; } catch (e2) { }
+    if (isLogicBuild(b)) return "logic";
     return "";
 }
 
 function watchAdd(b, key) {
+    if (b == null || key == null || key === "") return "";
     var kind = watchKind(b);
     if (kind === "") return "";
-    if (key == null || key === "") key = tileKeyOf(b, 0);
-    if (key === "" || key.charAt(0) === "?") return "";
     GTB_WATCH[kind][key] = b;
     return kind;
 }
@@ -1430,31 +1404,22 @@ function watchDrop(key) {
     delete GTB.builders[key];
 }
 
-function watchSize(tbl) {
-    var n = 0, k;
-    if (tbl == null) return 0;
-    for (k in tbl) if (tbl.hasOwnProperty(k)) n++;
-    return n;
-}
-
 function watchCount() {
-    var n = 0, k;
-    for (k in GTB_WATCH.react) if (GTB_WATCH.react.hasOwnProperty(k)) n++;
-    for (k in GTB_WATCH.gen) if (GTB_WATCH.gen.hasOwnProperty(k)) n++;
-    for (k in GTB_WATCH.logic) if (GTB_WATCH.logic.hasOwnProperty(k)) n++;
+    var n = 0;
+    for (var k1 in GTB_WATCH.react) if (GTB_WATCH.react.hasOwnProperty(k1)) n++;
+    for (var k2 in GTB_WATCH.gen) if (GTB_WATCH.gen.hasOwnProperty(k2)) n++;
+    for (var k3 in GTB_WATCH.logic) if (GTB_WATCH.logic.hasOwnProperty(k3)) n++;
     return n;
 }
 
-// 登记表里的方块可能已经被拆掉（事件漏了 / 换了图）：这里顺手验证并清掉
-function watchLive(ref, key) {
-    if (ref == null) { watchDrop(key); return null; }
-    var ok = false;
-    try { ok = ref.isValid() === true; } catch (e) { ok = false; }
-    if (!ok) { watchDrop(key); return null; }
-    return ref;
+function watchLive(b) {
+    if (b == null) return false;
+    try { if (typeof b.isValid === "function" && b.isValid() !== true) return false; } catch (e1) { }
+    try { if (b.tile == null || b.tile.build !== b) return false; } catch (e2) { }
+    return true;
 }
 
-// 世界载入：整图播种一遍，之后全靠事件 + 滚动兜底
+// 地图刚加载：把图上已有的三类建筑一次性登记进观察表
 function seedWatch() {
     GTB_WATCH = { react: {}, gen: {}, logic: {} };
     GTB_SWEEP.i = 0;
@@ -1466,81 +1431,84 @@ function seedWatch() {
         var b = null;
         try { b = arr.index(i); } catch (e2) { continue; }
         if (b == null) continue;
-        try { watchAdd(b, tileKeyOf(b, i)); } catch (e3) { }
+        watchAdd(b, tileKeyOf(b, i));
     }
     return n;
 }
 
-// 每 tick 64 个方块：不算什么，约 30 秒（8311 方块）滚一遍全图
+// 增量补漏：每个 tick 最多登记 64 个建筑（~30s 绕完整张图，单次 <0.05ms），
+// 兜住世界处理器 setblock 或错过的建造事件。只登记、不检查状态。
 function sweepWorld() {
+    var cfg0 = cfg();
+    if (!cfg0.enable) return;
+    if (!cfg0.bh.reactorBoom && !cfg0.bh.blastGen && !cfg0.bh.virus) return;
     var arr = null;
     try { arr = Packages.mindustry.gen.Groups.build; } catch (e) { return; }
     var n = seqSize(arr);
-    GTB_PERF.builds = n;
-    if (n <= 0) return;
+    if (n <= 0) { GTB_SWEEP.i = 0; return; }
     if (GTB_SWEEP.i >= n) { GTB_SWEEP.i = 0; GTB_SWEEP.rounds = GTB_SWEEP.rounds + 1; }
-    var t0 = nowNanos();
-    var end = GTB_SWEEP.i + GTB_SWEEP.per;
+    var end = GTB_SWEEP.i + GTB_SWEEP.budget;
     if (end > n) end = n;
     for (var i = GTB_SWEEP.i; i < end; i++) {
         var b = null;
         try { b = arr.index(i); } catch (e2) { continue; }
         if (b == null) continue;
-        try { watchAdd(b, tileKeyOf(b, i)); } catch (e3) { }
+        watchAdd(b, tileKeyOf(b, i));
     }
     GTB_SWEEP.i = end >= n ? 0 : end;
-    var ms = (nowNanos() - t0) / 1000000;
-    GTB_PERF.sweep = ms;
-    if (ms > GTB_PERF.sweepWorst) GTB_PERF.sweepWorst = ms;
+    if (end >= n) GTB_SWEEP.rounds = GTB_SWEEP.rounds + 1;
 }
 
-// 每秒只检查登记表里的方块（热量、爆混、逻辑代码都是会变的状态）
+// 每秒一轮：只走三张观察表（几十~几百个），不走 Groups.build。
+// 统计计数也从观察表得来 —— 就算某项开关关掉，表里的登记数也还在。
 function watchStep(now) {
     GTB_PUNISH.n = 0;
     var cfg0 = cfg();
+    if (!cfg0.enable) return 0;
+    var wantR = cfg0.bh.reactorBoom === true;
+    var wantG = cfg0.bh.blastGen === true;
+    var wantV = cfg0.bh.virus === true;
     GTB.stat = { reactors: 0, hot: 0, logic: 0, virus: 0, gens: 0 };
-    var wantR = cfg0.enable && cfg0.bh.reactorBoom === true;
-    var wantG = cfg0.enable && cfg0.bh.blastGen === true;
-    var wantV = cfg0.enable && cfg0.bh.virus === true;
     var t0 = nowNanos();
-    var key, b, gname;
-    if (wantR) {
-        for (key in GTB_WATCH.react) {
-            if (!GTB_WATCH.react.hasOwnProperty(key)) continue;
-            b = watchLive(GTB_WATCH.react[key], key);
-            if (b == null) continue;
-            try { stepReactor(b, key); } catch (e1) { logErr("react: " + e1); }
-        }
+    var rMap = GTB_WATCH.react;
+    for (var kr in rMap) {
+        if (!rMap.hasOwnProperty(kr)) continue;
+        var rb = rMap[kr];
+        if (!watchLive(rb) || blockNameOf(rb) !== "thorium-reactor") { watchDrop(kr); continue; }
+        GTB.stat.reactors = GTB.stat.reactors + 1;
+        if (wantR) stepReactor(rb, kr);
     }
-    if (wantG) {
-        for (key in GTB_WATCH.gen) {
-            if (!GTB_WATCH.gen.hasOwnProperty(key)) continue;
-            b = watchLive(GTB_WATCH.gen[key], key);
-            if (b == null) continue;
-            gname = "";
-            try { gname = blockNameOf(b); } catch (e2) { gname = ""; }
-            try { stepGen(b, gname, key); } catch (e3) { logErr("gen: " + e3); }
-        }
+    var gMap = GTB_WATCH.gen;
+    for (var kg in gMap) {
+        if (!gMap.hasOwnProperty(kg)) continue;
+        var gb = gMap[kg];
+        var gname = watchLive(gb) ? blockNameOf(gb) : "";
+        if (!isBlastGenName(gname)) { watchDrop(kg); continue; }
+        GTB.stat.gens = GTB.stat.gens + 1;
+        if (wantG) stepGen(gb, gname, kg);
     }
-    if (wantV) {
-        for (key in GTB_WATCH.logic) {
-            if (!GTB_WATCH.logic.hasOwnProperty(key)) continue;
-            b = watchLive(GTB_WATCH.logic[key], key);
-            if (b == null) continue;
-            try { stepLogic(b, key); } catch (e4) { logErr("logic: " + e4); }
-        }
+    var lMap = GTB_WATCH.logic;
+    for (var kl in lMap) {
+        if (!lMap.hasOwnProperty(kl)) continue;
+        var lb = lMap[kl];
+        if (!watchLive(lb) || !isLogicBuild(lb)) { watchDrop(kl); continue; }
+        GTB.stat.logic = GTB.stat.logic + 1;
+        if (wantV) stepLogic(lb, kl);
     }
-    // 计数取「登记表里的方块数」而不是这一轮碰到的次数：世界里有几台钍堆 / 几台发电机
-    // 是稳定值，不该因为某一秒刚好把开关关掉就显示 0（hot / virus 是此刻状态，仍按这一轮算）
-    GTB.stat.reactors = watchSize(GTB_WATCH.react);
-    GTB.stat.gens = watchSize(GTB_WATCH.gen);
-    GTB.stat.logic = watchSize(GTB_WATCH.logic);
     var ms = (nowNanos() - t0) / 1000000;
     GTB_PERF.scan = ms;
-    GTB_PERF.watch = watchCount();
+    GTB_PERF.builds = watchCount();
     if (ms > GTB_PERF.worst) GTB_PERF.worst = ms;
-    if (ms >= 40) dbg("watch slow " + Math.round(ms) + "ms watched=" + GTB_PERF.watch + " builds=" + GTB_PERF.builds);
-    return GTB_PERF.watch;
+    if (ms >= 40) dbg("scan slow " + Math.round(ms) + "ms watch=" + GTB_PERF.builds + " react=" + GTB.stat.reactors + " logic=" + GTB.stat.logic);
+    return GTB_PERF.builds;
+}
+
+function onBuildDestroy(e) {
+    if (!isAuthority()) return;
+    if (inEditor()) return;
+    var k = "";
+    try { k = e.tile == null ? "" : tileKey(e.tile); } catch (err) { k = ""; }
+    if (k !== "") watchDrop(k);
 }
 
 function tick() {
@@ -1554,32 +1522,31 @@ function tick() {
     // 地图编辑器（单人沙盒）：整套防 grief 逻辑一行都不跑 —— 见 inEditor() 的注释。
     // 注意放在落盘之后：编辑器里改设置也得存得住，只是不扫世界。
     if (inEditor()) return;
-    // 滚动兜底：每 tick 只登记 64 个方块，几乎不占时间（见 sweepWorld 注释）
     try { sweepWorld(); } catch (eS) { logErr("sweep: " + eS); }
     try { tickVote(); } catch (e) { logErr("vote: " + e); }
     try { tickAdmins(); } catch (e2) { logErr("admins: " + e2); }
     try { tickAfk(now); } catch (e3) { logErr("afk: " + e3); }
-    // 1 秒一轮：钍堆从开始升温到炸只有几秒，3 秒轮询会漏
+    // 1 秒一轮：只走三张观察表（不再扫全图）
     if (now - GTB.lastScan >= 1000) {
         GTB.lastScan = now;
         try { refreshVanBan(); } catch (e7) { }
         try { watchStep(now); } catch (e4) { logErr("watch: " + e4); }
         try {
-            expose("gtb.scan", "builds=" + GTB_PERF.builds + " watch=" + GTB_PERF.watch + " react=" + GTB.stat.reactors + " hot=" + GTB.stat.hot
+            expose("gtb.scan", "builds=" + nBuilds() + " watch=" + GTB_PERF.builds + " sweep=" + GTB_SWEEP.rounds
+                + " react=" + GTB.stat.reactors + " hot=" + GTB.stat.hot
                 + " logic=" + GTB.stat.logic + " virus=" + GTB.stat.virus + " gens=" + GTB.stat.gens
                 + " ms=" + Math.round(GTB_PERF.scan) + " worst=" + Math.round(GTB_PERF.worst)
-                + " sweep=" + Math.round(GTB_PERF.sweepWorst * 1000) / 1000
                 + " reactBoom=" + (cfg().bh.reactorBoom ? 1 : 0) + " virusOn=" + (cfg().bh.virus ? 1 : 0));
         } catch (eX) { }
         if (now - GTB_DBG.lastBeat >= 10000) {
             GTB_DBG.lastBeat = now;
             var c = cfg();
             dbg("beat " + authInfo() + " en=" + (c.enable ? 1 : 0) + " players=" + playerCount()
-                + " builds=" + GTB_PERF.builds + " react=" + GTB.stat.reactors + " hot=" + GTB.stat.hot
+                + " builds=" + nBuilds() + " watch=" + GTB_PERF.builds + " sweep=" + GTB_SWEEP.rounds
+                + " react=" + GTB.stat.reactors + " hot=" + GTB.stat.hot
                 + " logic=" + GTB.stat.logic + " virus=" + GTB.stat.virus
                 + " scan=" + Math.round(GTB_PERF.scan) + "ms worst=" + Math.round(GTB_PERF.worst) + "ms"
-                + " watch=" + GTB_PERF.watch + " sweep=" + Math.round(GTB_PERF.sweepWorst * 1000) / 1000 + "ms"
-                + " list=" + c.blacklist.length + " watch=" + c.watch.length
+                + " list=" + c.blacklist.length + " wlist=" + c.watch.length
                 + " editor=" + (inEditor() ? 1 : 0));
             dbgFlush();
         }
@@ -1627,12 +1594,10 @@ function bindEvents() {
         GTB_SWEEP.rounds = 0;
         GTB.lastScan = 0;
         GTB.lastTick = 0;
-        // 全图只在这里过一遍（一次性播种）：此后靠建造/拆除事件 + 每 tick 64 个的滚动兜底
-        var seeded = 0;
-        try { seeded = seedWatch(); } catch (eS2) { seeded = 0; }
         try { reload(); } catch (e) { }
-        dbg("world loaded " + authInfo() + " builds=" + seeded + " watch=" + watchCount()
-            + (inEditor() ? " editor=1（编辑器里本模组不工作）" : ""));
+        var seeded = 0;
+        if (!inEditor()) { try { seeded = seedWatch(); } catch (eS) { seeded = 0; } }
+        dbg("world loaded " + authInfo() + " seeded=" + seeded + " watch=" + watchCount() + (inEditor() ? " editor=1（编辑器里本模组不工作）" : ""));
         try { dbgFlush(); } catch (e5) { }
         try { flushSettings(nowMs()); } catch (e6) { }
     });
@@ -1761,7 +1726,7 @@ function checkUpdate(cb) {
 
 // 纯客户端（连别人的服）改不了名单，界面点了要给一句真话
 function noAuth() {
-    try { if (Vars.ui != null) Vars.ui.showText("Grief to Ban", "只有房主 / 服务端才能改名单与处置玩家。"); } catch (e) { }
+    try { if (Vars.ui != null) Vars.ui.showText("Grief to Ban", "仅房主或服务端可修改名单。"); } catch (e) { }
     return false;
 }
 
@@ -1781,8 +1746,8 @@ function selfTestWrite() {
     }
     var ok = got === val;
     dbg("testWrite ok=" + ok + " want=" + val + " got=" + got);
-    if (ok) return "写入自检通过（读完 " + val.length + " 字符一致）";
-    return "写入自检失败：写进去的是 [" + val + "]，读回来的是 [" + got + "]";
+    if (ok) return "写入自检通过（" + val.length + " 字符一致）";
+    return "写入自检失败：写入 [" + val + "]，读回 [" + got + "]";
 }
 
 var uiApi = {
@@ -1989,8 +1954,7 @@ function selfTest() {
         chk(seqSize(gb) >= 0, "seq size");
         chk(seqGet(gb, 0) !== undefined, "seq get/index");
         chk(seqGet({ index: function (i) { return i === 0 ? "x" : null; } }, 0) === "x", "seqGet 先走 index()（EntityGroup 没有 get）");
-        chk(typeof watchStep === "function" && typeof sweepWorld === "function" && typeof seedWatch === "function"
-            && typeof inEditor === "function" && typeof flushSettings === "function", "perf/editor helpers");
+        chk(typeof watchStep === "function" && typeof inEditor === "function" && typeof flushSettings === "function", "perf/editor helpers");
         chk(watchKind(null) === "" && watchCount() === 0, "watch starts empty");
         chk(typeof watchDrop === "function" && typeof watchAdd === "function", "watch registry helpers");
     chk(typeof firstBreakCheck === "function" && typeof restoreTile === "function" && typeof tileSnapshot === "function", "first-break helpers");
