@@ -249,6 +249,8 @@ var FN_NAMES = [
   "firstBreakCheck", "itemSnapshot", "liquidSnapshot", "restoreInventory",
   "onBuildBegin", "firstBreakBegin", "breakSnapshot", "isConstructBlock", "placeBlock",
   "onJoin", "onLeave", "noteInteract", "punish",
+  "eachPlayer", "isHost", "isTrusted", "isTrustedOwner", "isHumanTeam", "refreshHumanTeams",
+  "checkVirus", "checkReactorNear", "stepReactor", "stepGen", "handleBlastGen", "stepLogic", "registerTabMenu", "registerSettings", "openGtbDialog", "openBlacklistDialog",
 ];
 for (var fi = 0; fi < FN_NAMES.length; fi++) {
   F[FN_NAMES[fi]] = findFunction(clean, FN_NAMES[fi]);
@@ -682,10 +684,10 @@ ok(
   "firstBreakCheck 里缺 firstBreak 开关判断（" + fnLabel(F.firstBreakCheck) + "）"
 );
 ok(
-  "firstBreakCheck 只处置 target 且跳过管理员",
-  inBody(F.firstBreakCheck, 'isAdmin(p) || targetOf(p) !== "target"'),
-  "if (isAdmin(p) || targetOf(p) !== \"target\") { firstClear(p); return; }",
-  "firstBreakCheck 里缺管理员 / target 判断（" + fnLabel(F.firstBreakCheck) + "）"
+  "firstBreakCheck 只处置 target 且跳过受信任人员",
+  inBody(F.firstBreakCheck, 'isTrusted(p) || targetOf(p) !== "target"'),
+  "if (isTrusted(p) || targetOf(p) !== \"target\") { firstClear(p); return; }",
+  "firstBreakCheck 里缺受信任 / target 判断（" + fnLabel(F.firstBreakCheck) + "）"
 );
 ok(
   "firstBreakCheck 用 REASON.firstBreak 拉黑",
@@ -1023,6 +1025,140 @@ ok(
   "onBuildBegin 位置=" + clean.indexOf("function onBuildBegin(") +
     "，onBuildEnd 位置=" + clean.indexOf("function onBuildEnd(")
 );
+
+// ================================================================ 10. v0.2.0 权限、AI 队伍豁免、反脚本与 Tab 黑名单页面
+section("权限豁免、AI队伍、反脚本与专用界面");
+
+ok(
+  "eachPlayer 委托给 seqIter 且不直接调用 seqGet",
+  F.eachPlayer != null && inBody(F.eachPlayer, "seqIter(") && !inBody(F.eachPlayer, "seqGet("),
+  "eachPlayer 复用 seqIter(seq, fn)（消除 Players 遍历的热路径异常）",
+  F.eachPlayer == null ? "没找到 function eachPlayer(" : "eachPlayer 未复用 seqIter 或仍含 seqGet"
+);
+
+(function () {
+  var tPos = bodyPos(F.stepReactor, "isTrustedOwner(");
+  var disPos = bodyPos(F.stepReactor, "setEnabled(b, false)");
+  ok(
+    "stepReactor 先判受信任建造者再停用",
+    F.stepReactor != null && tPos >= 0 && disPos > tPos,
+    "isTrustedOwner(...) 在 setEnabled(b, false) 之前，房主/管理员的钍堆不会被停用",
+    "isTrustedOwner=" + tPos + "，setEnabled(false)=" + disPos
+  );
+})();
+
+(function () {
+  var tPos = bodyPos(F.handleBlastGen, "isTrustedOwner(");
+  var disPos = bodyPos(F.handleBlastGen, "setEnabled(b, false)");
+  ok(
+    "handleBlastGen 先判受信任建造者再停用",
+    F.handleBlastGen != null && tPos >= 0 && disPos > tPos,
+    "isTrustedOwner(...) 在 setEnabled(b, false) 之前",
+    "isTrustedOwner=" + tPos + "，setEnabled(false)=" + disPos
+  );
+})();
+
+(function () {
+  var trPos = bodyPos(F.checkVirus, "isTrusted(");
+  var ownPos = bodyPos(F.checkVirus, "isTrustedOwner(");
+  var disPos = bodyPos(F.checkVirus, "disableLogic(b)");
+  ok(
+    "checkVirus 先判受信任人员再清空逻辑",
+    F.checkVirus != null && trPos >= 0 && ownPos >= 0 && disPos > trPos && disPos > ownPos,
+    "isTrusted(p) / isTrustedOwner(...) 在 disableLogic(b) 之前",
+    "isTrusted=" + trPos + "，isTrustedOwner=" + ownPos + "，disableLogic=" + disPos
+  );
+})();
+
+var humanGuarded = ["stepReactor", "stepGen", "handleBlastGen", "stepLogic", "checkVirus", "checkReactorNear"];
+for (var hi = 0; hi < humanGuarded.length; hi++) {
+  var hn = humanGuarded[hi];
+  ok(
+    hn + " 检查 isHumanTeam(",
+    F[hn] != null && inBody(F[hn], "isHumanTeam("),
+    hn + " 开头忽略无真人玩家的 AI 队伍",
+    F[hn] == null ? "缺函数 " + hn : hn + " 缺 isHumanTeam("
+  );
+}
+
+ok(
+  "noteInteract 使用 LIB.interactAction(n, count, warn) 且移除 60 秒进服盲区",
+  F.noteInteract != null &&
+    inBody(F.noteInteract, "LIB.interactAction(") &&
+    inBody(F.noteInteract, "cfg0.thInteractWarn") &&
+    !inBody(F.noteInteract, "60000"),
+  "noteInteract 走 LIB.interactAction 传入 cfg0.thInteractWarn 区分 warn/ban，且无 < 60000 盲区",
+  F.noteInteract == null ? "缺 noteInteract" : "noteInteract 未传入 thInteractWarn 或仍含 60000"
+);
+
+ok(
+  "gtb-ui.js 使用简化规则名称并接入 infoIcon 悬浮提示",
+  UI_SRC.ok &&
+    UI_SRC.text.indexOf("反脚本") >= 0 &&
+    UI_SRC.text.indexOf("反病毒") >= 0 &&
+    UI_SRC.text.indexOf("反炸图") >= 0 &&
+    UI_SRC.text.indexOf("反点火") >= 0 &&
+    UI_SRC.text.indexOf("反尸位") >= 0 &&
+    UI_SRC.text.indexOf("反拆家") >= 0 &&
+    UI_SRC.text.indexOf("thInteractWarn") >= 0 &&
+    UI_SRC.text.indexOf("infoIcon(") >= 0,
+  "gtb-ui.js 包含反脚本/反病毒/反炸图/反点火/反尸位/反拆家、thInteractWarn 输入项与 infoIcon 提示",
+  "gtb-ui.js 缺少规则名称、thInteractWarn 或 infoIcon"
+);
+
+ok(
+  "支持多语言 Core.bundle 桥接、原版取色盘、原版色卡与配色组合",
+  clean.indexOf("LIB.setTranslator(") >= 0 &&
+    clean.indexOf("Vars.ui.picker") >= 0 &&
+    UI_SRC.ok &&
+    UI_SRC.text.indexOf("VANILLA_SWATCHES") >= 0 &&
+    UI_SRC.text.indexOf("COLOR_PRESETS") >= 0 &&
+    UI_SRC.text.indexOf("API.pickColor") >= 0,
+  "main.js 注册 Core.bundle translator 与 Vars.ui.picker；gtb-ui.js 接入 VANILLA_SWATCHES / COLOR_PRESETS / API.pickColor",
+  "缺少 bundle translator、Vars.ui.picker 或色卡/组合"
+);
+
+ok(
+  "gtb-ui.js 导出 buildBlacklist 且 main.js 注册 Tab 黑名单按钮",
+  UI_SRC.ok &&
+    /module\.exports\s*=\s*\{[^}]*buildBlacklist\s*:/.test(UI_SRC.text) &&
+    F.registerTabMenu != null &&
+    inBody(F.registerSettings, "registerTabMenu("),
+  "gtb-ui.js 导出 buildBlacklist；main.js 定义 registerTabMenu 并在 registerSettings 调用",
+  "buildBlacklist 导出或 registerTabMenu 缺失"
+);
+
+ok(
+  "设置弹窗与黑名单弹窗支持 ESC（closeOnBack）退出",
+  F.openGtbDialog != null &&
+    inBody(F.openGtbDialog, "closeOnBack(") &&
+    F.openBlacklistDialog != null &&
+    inBody(F.openBlacklistDialog, "closeOnBack("),
+  "openGtbDialog 与 openBlacklistDialog 均调用 d.closeOnBack()",
+  "openGtbDialog 或 openBlacklistDialog 缺少 closeOnBack("
+);
+
+(function () {
+  // 检查 GriefToBan/scripts/*.js 不含正则字面量（Rhino v160.7 会 FAILED ASSERTION）
+  var jsFiles = ["gtb-lib.js", "gtb-ui.js", "main.js"];
+  var hits = [];
+  for (var ji = 0; ji < jsFiles.length; ji++) {
+    var fp = path.join(ROOT, "GriefToBan", "scripts", jsFiles[ji]);
+    if (!fs.existsSync(fp)) continue;
+    var src = stripComments(fs.readFileSync(fp, "utf8"));
+    // 去掉字符串字面量后再找 /.../（不含 // 与 /=）
+    var noStr = src.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, '""');
+    var reLit = /(?:^|[=(!,?:;\[{&\s])\/[^/*\n][^/\n]*\/[gimuy]*/g;
+    var m = reLit.exec(noStr);
+    if (m) hits.push(jsFiles[ji] + ":" + lineAt(src, m.index));
+  }
+  ok(
+    "GriefToBan/scripts/*.js 无正则字面量",
+    hits.length === 0,
+    "Rhino 禁止正则字面量 /.../",
+    hits.length === 0 ? "0 处" : hits.join(", ")
+  );
+})();
 
 // ================================================================ 汇总
 function summary() {

@@ -3,7 +3,7 @@
 // 编码约束：本文件会被 Mindustry 的 Rhino 加载，只允许 ES5 写法（var / function），
 // 禁止正则字面量（Rhino 构造期会 FAILED ASSERTION: invalid bytecode），一律手写字符扫描。
 
-var VERSION = "0.1.9";
+var VERSION = "0.2.0";
 var P = "grief-to-ban.";
 
 // 设置键（存进 Core.settings）
@@ -16,6 +16,7 @@ var K = {
     watch: P + "watch",
     bh: P + "behaviors",
     thInteractCount: P + "th-interact-count",
+    thInteractWarn: P + "th-interact-warn",
     thInteractWindow: P + "th-interact-window",
     thReactorNear: P + "th-reactor-near",
     afkMinutes: P + "th-afk-minutes",
@@ -34,8 +35,9 @@ var DEFAULTS = {
     langMode: "off",
     langs: "",
     bh: { interact: true, virus: true, reactorNear: true, reactorBoom: true, blastGen: true, afk: true, firstBreak: true },
-    thInteractCount: 20,
-    thInteractWindow: 10,
+    thInteractCount: 40,
+    thInteractWarn: 20,
+    thInteractWindow: 5,
     thReactorNear: 30,
     afkMinutes: 3,
     votekick: true,
@@ -44,6 +46,79 @@ var DEFAULTS = {
     theme: "",
     emph: ""
 };
+
+// ---------------------------------------------------------------- 多语言 / 模板
+
+var TRANSLATOR = null;
+
+function setTranslator(fn) {
+    TRANSLATOR = typeof fn === "function" ? fn : null;
+}
+
+function fmtTemplate(tpl, args) {
+    var s = tpl == null ? "" : String(tpl);
+    if (!args || args.length === 0) return s;
+    var out = "";
+    var i = 0;
+    while (i < s.length) {
+        if (s.charAt(i) === "{" && i + 2 < s.length && s.charAt(i + 2) === "}") {
+            var code = s.charCodeAt(i + 1) - 48;
+            if (code >= 0 && code < args.length) {
+                var val = args[code];
+                out += val == null ? "" : String(val);
+                i += 3;
+                continue;
+            }
+        }
+        out += s.charAt(i);
+        i++;
+    }
+    return out;
+}
+
+function tr(key, fallback, a0, a1, a2, a3) {
+    var tpl = fallback == null ? "" : String(fallback);
+    if (TRANSLATOR != null && key != null && key !== "") {
+        try {
+            var got = TRANSLATOR(String(key), tpl);
+            if (got != null && String(got) !== "") tpl = String(got);
+        } catch (e) { }
+    }
+    if (arguments.length <= 2) return tpl;
+    var args = [];
+    for (var i = 2; i < arguments.length; i++) args.push(arguments[i]);
+    return fmtTemplate(tpl, args);
+}
+
+// ---------------------------------------------------------------- 原版色卡与配色组合
+
+var VANILLA_SWATCHES = [
+    ["accent", "ffd37f", "gtb.color.accent", "强调金"],
+    ["power", "fbad67", "gtb.color.power", "能量橙"],
+    ["lancer", "a9d8ff", "gtb.color.lancer", "激光蓝"],
+    ["regen", "d1efff", "gtb.color.regen", "再生青"],
+    ["heal", "98ffa9", "gtb.color.heal", "治疗绿"],
+    ["items", "2ea756", "gtb.color.items", "物品绿"],
+    ["thorium", "f9a3c7", "gtb.color.thorium", "钍粉"],
+    ["reactor", "bf92f9", "gtb.color.reactor", "反应堆紫"],
+    ["spore", "7457ce", "gtb.color.spore", "孢子紫"],
+    ["remove", "e55454", "gtb.color.remove", "警戒红"],
+    ["plast", "d8d97f", "gtb.color.plast", "塑钢黄"],
+    ["water", "596ab8", "gtb.color.water", "深水蓝"],
+    ["command", "eab678", "gtb.color.command", "指挥沙"],
+    ["metal", "6e7080", "gtb.color.metal", "金属灰"]
+];
+
+var COLOR_PRESETS = [
+    ["default", "", "", "gtb.preset.default", "原版默认"],
+    ["lancer", "a9d8ff", "ffd37f", "gtb.preset.lancer", "电弧蓝"],
+    ["thorium", "f9a3c7", "bf92f9", "gtb.preset.thorium", "钍粉紫"],
+    ["regen", "98ffa9", "d1efff", "gtb.preset.regen", "绿洲生机"],
+    ["flame", "ff8947", "ffdd55", "gtb.preset.flame", "熔岩警戒"],
+    ["spore", "bf92f9", "f9a3c7", "gtb.preset.spore", "暗夜孢子"],
+    ["industrial", "8abcd1", "fbad67", "gtb.preset.industrial", "工业钢青"],
+    ["alert", "e55454", "ffd37f", "gtb.preset.alert", "警示猩红"]
+];
 
 // ---------------------------------------------------------------- 字符串工具
 
@@ -254,8 +329,8 @@ function fmtDuration(ms) {
     var sec = Math.floor(toNum(ms, 0) / 1000);
     if (sec < 0) sec = 0;
     var m = Math.floor(sec / 60), s = sec - m * 60;
-    if (m <= 0) return "" + s + " 秒";
-    return "" + m + " 分 " + s + " 秒";
+    if (m <= 0) return tr("gtb.dur.sec", "{0} 秒", s);
+    return tr("gtb.dur.minSec", "{0} 分 {1} 秒", m, s);
 }
 
 // ---------------------------------------------------------------- 语言
@@ -398,6 +473,38 @@ function langHit(cfg, locale) {
 // ---------------------------------------------------------------- 计数窗
 
 // 每次交互记一笔时间戳，count() 返回窗口内的笔数
+function interactWarnThreshold(limit, warnOpt) {
+    var lim = clampInt(limit, 3, 500, DEFAULTS.thInteractCount);
+    if (warnOpt != null) return clampInt(warnOpt, 1, 500, DEFAULTS.thInteractWarn);
+    var defW = clampInt(DEFAULTS.thInteractWarn, 1, 500, 20);
+    if (lim <= defW) return lim > 1 ? lim - 1 : 1;
+    return defW;
+}
+
+function interactAction(count, limit, warnOpt) {
+    var c = toInt(count, 0);
+    var lim = clampInt(limit, 3, 500, DEFAULTS.thInteractCount);
+    var warn = interactWarnThreshold(lim, warnOpt);
+    if (c >= lim) return "ban";
+    if (warn < lim && c >= warn) return "warn";
+    return "none";
+}
+
+function matchesPlayerQuery(entry, query) {
+    var q = lower(trimStr(query));
+    if (q === "") return true;
+    if (!entry) return false;
+    var name = lower(stripTags(entry.name == null ? "" : String(entry.name)));
+    if (name.indexOf(q) >= 0) return true;
+    var uuid = lower(trimStr(entry.uuid));
+    if (uuid.indexOf(q) >= 0) return true;
+    if (entry.reason != null) {
+        var reason = lower(stripTags(String(entry.reason)));
+        if (reason.indexOf(q) >= 0) return true;
+    }
+    return false;
+}
+
 function Window(winMs) {
     this.winMs = toNum(winMs, 10000);
     if (this.winMs <= 0) this.winMs = 10000;
@@ -463,31 +570,31 @@ function textPrefix() {
 }
 
 function textBan(name, reason) {
-    return textPrefix() + COLOR.bad + "已拉黑 " + COLOR.plain + safeName(name) + COLOR.bad + "：" + (reason == null ? "" : String(reason));
+    return textPrefix() + COLOR.bad + tr("gtb.msg.ban", "已拉黑 " + COLOR.plain + "{0}" + COLOR.bad + "：{1}", safeName(name), reason == null ? "" : String(reason));
 }
 
 function textWatchAdd(name) {
-    return textPrefix() + COLOR.warn + "已加入观察：" + COLOR.plain + safeName(name);
+    return textPrefix() + COLOR.warn + tr("gtb.msg.watchAdd", "已加入观察：" + COLOR.plain + "{0}", safeName(name));
 }
 
 function textKick(name, reason) {
-    return textPrefix() + COLOR.bad + "已踢出 " + COLOR.plain + safeName(name) + COLOR.bad + "：" + (reason == null ? "" : String(reason));
+    return textPrefix() + COLOR.bad + tr("gtb.msg.kick", "已踢出 " + COLOR.plain + "{0}" + COLOR.bad + "：{1}", safeName(name), reason == null ? "" : String(reason));
 }
 
 function textWarn(name, reason) {
-    return textPrefix() + COLOR.warn + "警告 " + COLOR.plain + safeName(name) + COLOR.warn + "：" + (reason == null ? "" : String(reason));
+    return textPrefix() + COLOR.warn + tr("gtb.msg.warn", "警告 " + COLOR.plain + "{0}" + COLOR.warn + "：{1}", safeName(name), reason == null ? "" : String(reason));
 }
 
 function textSpectate(name, reason) {
-    return textPrefix() + COLOR.warn + "已将 " + COLOR.plain + safeName(name) + COLOR.warn + " 转为旁观：" + (reason == null ? "" : String(reason));
+    return textPrefix() + COLOR.warn + tr("gtb.msg.spectate", "已将 " + COLOR.plain + "{0}" + COLOR.warn + " 转为旁观：{1}", safeName(name), reason == null ? "" : String(reason));
 }
 
 function textVoteWatch(name) {
-    return textPrefix() + COLOR.info + safeName(name) + " 正在被投票踢出，暂转旁观。";
+    return textPrefix() + COLOR.info + tr("gtb.msg.voteWatch", "{0} 正在被投票踢出，暂转旁观。", safeName(name));
 }
 
 function textVoteBack(name) {
-    return textPrefix() + COLOR.info + "投票结束，" + safeName(name) + " 已恢复原队伍。";
+    return textPrefix() + COLOR.info + tr("gtb.msg.voteBack", "投票结束，{0} 已恢复原队伍。", safeName(name));
 }
 
 function textInfo(s) {
@@ -505,6 +612,13 @@ var REASON = {
     firstBreak: "进服首动拆建筑",
     lang: "语言黑名单"
 };
+
+function reasonText(code) {
+    var k = code == null ? "" : String(code);
+    var fb = REASON[k];
+    if (fb == null) return k;
+    return tr("gtb.reason." + k, fb);
+}
 
 // ---------------------------------------------------------------- 版本
 
@@ -559,6 +673,7 @@ function readConfig(read) {
     cfg.watch = parseJsonArray(read(K.watch));
     cfg.bh = parseBehaviors(read(K.bh));
     cfg.thInteractCount = clampInt(read(K.thInteractCount), 3, 500, DEFAULTS.thInteractCount);
+    cfg.thInteractWarn = clampInt(read(K.thInteractWarn), 1, 500, DEFAULTS.thInteractWarn);
     cfg.thInteractWindow = clampInt(read(K.thInteractWindow), 2, 120, DEFAULTS.thInteractWindow);
     cfg.thReactorNear = clampInt(read(K.thReactorNear), 1, 200, DEFAULTS.thReactorNear);
     cfg.afkMinutes = clampInt(read(K.afkMinutes), 1, 120, DEFAULTS.afkMinutes);
@@ -591,7 +706,15 @@ module.exports = {
     LANGS: LANGS,
     COLOR: COLOR,
     REASON: REASON,
+    VANILLA_SWATCHES: VANILLA_SWATCHES,
+    COLOR_PRESETS: COLOR_PRESETS,
+    setTranslator: setTranslator,
+    tr: tr,
+    reasonText: reasonText,
     Window: Window,
+    interactWarnThreshold: interactWarnThreshold,
+    interactAction: interactAction,
+    matchesPlayerQuery: matchesPlayerQuery,
     trimStr: trimStr,
     lower: lower,
     stripTags: stripTags,

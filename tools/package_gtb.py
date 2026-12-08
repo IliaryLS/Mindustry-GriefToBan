@@ -6,7 +6,7 @@ This mod is pure JS, so "package" is just: copy the folder, hash it, and give th
 player two zips that both work the same way the game expects --
 
     GTB-<ver>.zip            the whole delivery (mod/ + install.ps1 + hashes)
-    GriefToBan-<ver>.zip     mod.hjson at the root of a single folder -> import in game
+    GriefToBan-<ver>.zip     mod.hjson directly at the zip root -> import in game
 
 Exit code 0 only when every copied file matches its repo source byte for byte
 and the two zips unpack to the same tree.
@@ -134,10 +134,10 @@ def zip_dir(tree: Path, out: Path) -> Path:
 
 
 def zip_mod(mod_dir: Path, out: Path) -> Path:
-    """Mindustry's mod importer wants one folder with mod.hjson inside it."""
+    """Mindustry's mod importer expects mod.hjson directly at the zip root (no nesting)."""
     if out.exists():
         out.unlink()
-    base = mod_dir.parent
+    base = mod_dir
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
         for p in sorted(mod_dir.rglob("*")):
             if p.is_file():
@@ -153,8 +153,10 @@ def verify(res: dict) -> list[str]:
     if res["zips"]:
         with zipfile.ZipFile(res["zips"]["mod"]) as zf:
             names = zf.namelist()
-        if not any(n == MOD_NAME + "/mod.hjson" for n in names):
-            bad.append("mod zip has no " + MOD_NAME + "/mod.hjson")
+        if not any(n == "mod.hjson" for n in names):
+            bad.append("mod zip has no mod.hjson at root")
+        if not any(n == "scripts/main.js" for n in names):
+            bad.append("mod zip has no scripts/main.js at root")
         if any("__pycache__" in n or n.endswith(".pyc") for n in names):
             bad.append("mod zip leaked __pycache__")
     return bad

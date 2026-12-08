@@ -7,6 +7,7 @@
 // 全绿：打印 "GTB lib tests: N passed" 并 exit 0；任一失败：打印期望/实际 + exit 1。
 
 const path = require("path");
+const fs = require("fs");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 // 默认只测仓库里的 gtb-lib.js；GTB_LIB_JS 只给测试自己用（拿临时副本验证断言真的会红）。
@@ -437,8 +438,9 @@ eq("readConfig 默认 langs 空串", cfgDef.langs, "");
 eq("readConfig 默认 blacklist 空数组", cfgDef.blacklist, []);
 eq("readConfig 默认 watch 空数组", cfgDef.watch, []);
 eq("readConfig 默认 bh 全 true", cfgDef.bh, bhAllTrue);
-eq("readConfig 默认 thInteractCount", cfgDef.thInteractCount, 20);
-eq("readConfig 默认 thInteractWindow", cfgDef.thInteractWindow, 10);
+eq("readConfig 默认 thInteractCount", cfgDef.thInteractCount, 40);
+eq("readConfig 默认 thInteractWarn", cfgDef.thInteractWarn, 20);
+eq("readConfig 默认 thInteractWindow", cfgDef.thInteractWindow, 5);
 eq("readConfig 默认 thReactorNear", cfgDef.thReactorNear, 30);
 eq("readConfig 默认 afkMinutes", cfgDef.afkMinutes, 3);
 eq("readConfig 默认 votekick", cfgDef.votekick, true);
@@ -474,10 +476,13 @@ eq(
   3
 );
 eq(
-  "thInteractCount 'abc' -> 20（默认）",
+  "thInteractCount 'abc' -> 40（默认）",
   L.readConfig(mkRead({ [L.KEYS.thInteractCount]: "abc" })).thInteractCount,
-  20
+  40
 );
+eq("thInteractWarn 0 -> 1（下界）", L.readConfig(mkRead({ [L.KEYS.thInteractWarn]: 0 })).thInteractWarn, 1);
+eq("thInteractWarn '999' -> 500（上界）", L.readConfig(mkRead({ [L.KEYS.thInteractWarn]: "999" })).thInteractWarn, 500);
+eq("thInteractWarn 'abc' -> 20（默认）", L.readConfig(mkRead({ [L.KEYS.thInteractWarn]: "abc" })).thInteractWarn, 20);
 eq(
   "thInteractWindow '1' -> 2（下界）",
   L.readConfig(mkRead({ [L.KEYS.thInteractWindow]: "1" })).thInteractWindow,
@@ -622,7 +627,120 @@ ok(
 );
 eq("KEYS.langMode", L.KEYS.langMode, "grief-to-ban.lang-mode");
 eq("KEYS.thInteractCount", L.KEYS.thInteractCount, "grief-to-ban.th-interact-count");
+eq("KEYS.thInteractWarn", L.KEYS.thInteractWarn, "grief-to-ban.th-interact-warn");
 eq("BH_KEYS 顺序与默认一致", L.BH_KEYS, ["interact", "virus", "reactorNear", "reactorBoom", "blastGen", "afk", "firstBreak"]);
+
+// ================================================================ 反脚本交互与搜索过滤
+sec("反脚本交互阈值与名单过滤");
+
+eq("interactWarnThreshold 默认 40 -> 20", L.interactWarnThreshold(40), 20);
+eq("interactWarnThreshold 传入自定义 warn 10 -> 10", L.interactWarnThreshold(40, 10), 10);
+eq("interactWarnThreshold 小上限 10 无自定义 -> 9", L.interactWarnThreshold(10), 9);
+eq("interactAction(19, 40, 20) -> none", L.interactAction(19, 40, 20), "none");
+eq("interactAction(20, 40, 20) -> warn", L.interactAction(20, 40, 20), "warn");
+eq("interactAction(39, 40, 20) -> warn", L.interactAction(39, 40, 20), "warn");
+eq("interactAction(40, 40, 20) -> ban", L.interactAction(40, 40, 20), "ban");
+eq("interactAction(9, 30, 10) -> none", L.interactAction(9, 30, 10), "none");
+eq("interactAction(10, 30, 10) -> warn", L.interactAction(10, 30, 10), "warn");
+eq("interactAction(30, 30, 10) -> ban", L.interactAction(30, 30, 10), "ban");
+eq("interactAction warn>=limit 时直接按 ban 处理", L.interactAction(25, 25, 30), "ban");
+eq("interactAction warn>=limit 时未达 limit 不触发 warn", L.interactAction(24, 25, 30), "none");
+
+const qEntry = { name: "[scarlet]Alice[white]", uuid: "U-9988-AbCd", reason: "企图引爆钍反" };
+eq("matchesPlayerQuery 空串全匹配", L.matchesPlayerQuery(qEntry, "  "), true);
+eq("matchesPlayerQuery 按去标签名字忽略大小写匹配", L.matchesPlayerQuery(qEntry, "alice"), true);
+eq("matchesPlayerQuery 忽略颜色标签本身", L.matchesPlayerQuery(qEntry, "scarlet"), false);
+eq("matchesPlayerQuery 按 uuid 匹配", L.matchesPlayerQuery(qEntry, "9988-ab"), true);
+eq("matchesPlayerQuery 按 reason 匹配", L.matchesPlayerQuery(qEntry, "钍反"), true);
+eq("matchesPlayerQuery 不匹配返回 false", L.matchesPlayerQuery(qEntry, "bob"), false);
+
+// ================================================================ 多语言 / 色卡 / 配色组合
+sec("多语言翻译、色卡与语言包一致性");
+
+eq("tr 无 translator 时走回退模板", L.tr("gtb.test.miss", "共 {0} 项，{1}", 7, "正常"), "共 7 项，正常");
+eq("tr 不对参数值里的占位符二次展开", L.tr("gtb.test.miss", "{0}:{1}", "{1}", "ok"), "{1}:ok");
+eq("reasonText 默认中文", L.reasonText("reactorBoom"), "企图引爆钍反");
+
+L.setTranslator(function (key) {
+  if (key === "gtb.test.k") return "Count={0}, Name={1}";
+  if (key === "gtb.reason.virus") return "Self-replicating virus logic";
+  return null;
+});
+try {
+  eq("tr 命中 translator", L.tr("gtb.test.k", "回退 {0} {1}", 12, "Eve"), "Count=12, Name=Eve");
+  eq("reasonText 走 translator", L.reasonText("virus"), "Self-replicating virus logic");
+} finally {
+  L.setTranslator(null);
+}
+
+ok("VANILLA_SWATCHES 含 14 项且 hex 为 6 位", Array.isArray(L.VANILLA_SWATCHES) && L.VANILLA_SWATCHES.length === 14 && L.VANILLA_SWATCHES.every(function (s) {
+  return Array.isArray(s) && s.length === 4 && /^[0-9a-f]{6}$/.test(s[1]);
+}), L.VANILLA_SWATCHES);
+
+ok("COLOR_PRESETS 含 8 项且格式合法", Array.isArray(L.COLOR_PRESETS) && L.COLOR_PRESETS.length === 8 && L.COLOR_PRESETS.every(function (p) {
+  return Array.isArray(p) && p.length === 5 &&
+    (p[1] === "" || /^[0-9a-f]{6}$/.test(p[1])) &&
+    (p[2] === "" || /^[0-9a-f]{6}$/.test(p[2]));
+}), L.COLOR_PRESETS);
+
+(function () {
+  const bundleDir = path.join(ROOT, "GriefToBan", "bundles");
+  const files = ["bundle.properties", "bundle_zh_CN.properties", "bundle_zh_TW.properties"];
+  const parsed = {};
+
+  function parseProps(file) {
+    const raw = fs.readFileSync(path.join(bundleDir, file), "utf8");
+    const map = Object.create(null);
+    const dups = [];
+    const empties = [];
+    const lines = raw.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const trimmed = line.trim();
+      if (trimmed === "" || trimmed.charAt(0) === "#") continue;
+      const eqPos = line.indexOf("=");
+      if (eqPos <= 0) continue;
+      const k = line.slice(0, eqPos).trim();
+      const v = line.slice(eqPos + 1).trim();
+      if (Object.prototype.hasOwnProperty.call(map, k)) dups.push(k);
+      if (v === "") empties.push(k);
+      map[k] = v;
+    }
+    return { map: map, dups: dups, empties: empties };
+  }
+
+  function placeholdersOf(s) {
+    const m = String(s).match(/\{\d+\}/g);
+    if (!m) return "";
+    return Array.from(new Set(m)).sort().join(",");
+  }
+
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    const exists = fs.existsSync(path.join(bundleDir, f));
+    ok(f + " 存在", exists, f);
+    if (!exists) return;
+    parsed[f] = parseProps(f);
+    eq(f + " 无重复键", parsed[f].dups, []);
+    eq(f + " 无空值", parsed[f].empties, []);
+  }
+
+  const baseKeys = Object.keys(parsed["bundle.properties"].map).sort();
+  ok("bundle.properties 含完整 gtb 键集合", baseKeys.length >= 90, baseKeys.length);
+  for (let j = 1; j < files.length; j++) {
+    const f = files[j];
+    const keys = Object.keys(parsed[f].map).sort();
+    eq(f + " 键集合与 bundle.properties 完全一致", keys, baseKeys);
+    const badPh = [];
+    for (let k = 0; k < baseKeys.length; k++) {
+      const key = baseKeys[k];
+      const p0 = placeholdersOf(parsed["bundle.properties"].map[key]);
+      const p1 = placeholdersOf(parsed[f].map[key]);
+      if (p0 !== p1) badPh.push(key + " (" + p0 + " vs " + p1 + ")");
+    }
+    eq(f + " 占位符与 bundle.properties 一致", badPh, []);
+  }
+})();
 
 // ================================================================ 汇总
 function summary() {
