@@ -3,7 +3,7 @@
 // 编码约束：本文件会被 Mindustry 的 Rhino 加载，只允许 ES5 写法（var / function），
 // 禁止正则字面量（Rhino 构造期会 FAILED ASSERTION: invalid bytecode），一律手写字符扫描。
 
-var VERSION = "0.3.0";
+var VERSION = "0.3.1";
 var P = "grief-to-ban.";
 
 // 设置键（存进 Core.settings）
@@ -27,7 +27,10 @@ var K = {
     emph: P + "emph-color",
     clientAntiGrief: P + "client-anti-grief",
     clientCmds: P + "client-cmds",
-    clientCooldown: P + "client-cooldown"
+    clientCooldown: P + "client-cooldown",
+    clientAdminSwitch: P + "client-admin-switch",
+    clientAutoVoteYes: P + "client-auto-vote-yes",
+    langMismatchNotice: P + "lang-mismatch-notice"
 };
 
 var BH_KEYS = ["interact", "virus", "reactorNear", "reactorBoom", "blastGen", "afk", "firstBreak"];
@@ -53,7 +56,10 @@ var DEFAULTS = {
         "[GTBDetect]:zoom:{pos}",
         "/votekick #{id} [GTBAutoVote][red]:planeOutline:[] {reason}"
     ],
-    clientCooldown: 30
+    clientCooldown: 30,
+    clientAdminSwitch: true,
+    clientAutoVoteYes: false,
+    langMismatchNotice: true
 };
 
 // ---------------------------------------------------------------- 多语言 / 模板
@@ -394,6 +400,16 @@ function localeInList(locale, listStr) {
     return false;
 }
 
+function localeMatches(playerLocale, hostLocale) {
+    var a = normLocale(playerLocale);
+    var b = normLocale(hostLocale);
+    if (a === "" || b === "" || a === "default" || b === "default") return true;
+    if (a === b) return true;
+    if (startsWith(a, b + "_")) return true;
+    if (startsWith(b, a + "_")) return true;
+    return false;
+}
+
 // 界面上的语言候选（代码, 显示名）
 var LANGS = [
     ["zh_cn", "中文（简体）"],
@@ -610,6 +626,10 @@ function textInfo(s) {
     return textPrefix() + COLOR.info + (s == null ? "" : String(s));
 }
 
+function textLangMismatch(name, playerLocale, hostLocale) {
+    return textPrefix() + COLOR.warn + tr("gtb.msg.langMismatch", "玩家 " + COLOR.plain + "{0}" + COLOR.warn + " 语言（{1}）与房主（{2}）不符。", safeName(name), langLabel(playerLocale), langLabel(hostLocale));
+}
+
 // 行为原因（写进黑名单 reason 字段，也广播给全服）
 var REASON = {
     interact: "高频恶意交互",
@@ -617,6 +637,7 @@ var REASON = {
     reactorNear: "钍堆离核心过近",
     reactorBoom: "企图引爆钍反",
     blastGen: "发电机装入爆混",
+    slagOil: "矿渣通入石油储罐",
     afk: "附身单位挂机",
     firstBreak: "进服首动拆建筑",
     lang: "语言黑名单"
@@ -695,6 +716,9 @@ function readConfig(read) {
     cfg.clientAntiGrief = boolOf(read(K.clientAntiGrief), DEFAULTS.clientAntiGrief);
     cfg.clientCmds = parseStringArray(read(K.clientCmds), DEFAULTS.clientCmds);
     cfg.clientCooldown = clampInt(read(K.clientCooldown), 5, 300, DEFAULTS.clientCooldown);
+    cfg.clientAdminSwitch = boolOf(read(K.clientAdminSwitch), DEFAULTS.clientAdminSwitch);
+    cfg.clientAutoVoteYes = boolOf(read(K.clientAutoVoteYes), DEFAULTS.clientAutoVoteYes);
+    cfg.langMismatchNotice = boolOf(read(K.langMismatchNotice), DEFAULTS.langMismatchNotice);
     return cfg;
 }
 
@@ -769,6 +793,89 @@ function formatClientCmd(tpl, ctx) {
     return out;
 }
 
+function parseAdminActionCmd(line) {
+    var t = trimStr(line);
+    if (t === "") return null;
+    var lc = lower(t);
+    var prefixLen = -1;
+    if (startsWith(lc, "@switchteam")) prefixLen = 11;
+    else if (startsWith(lc, "@team")) prefixLen = 5;
+    else return null;
+    if (lc.length > prefixLen && !isSpace(lc.charAt(prefixLen))) return null;
+    var rest = trimStr(t.substring(prefixLen));
+    if (rest === "") return { action: "switchTeam", team: "derelict" };
+    var first = "";
+    for (var i = 0; i < rest.length; i++) {
+        var c = rest.charAt(i);
+        if (isSpace(c)) break;
+        first += c;
+    }
+    return { action: "switchTeam", team: first === "" ? "derelict" : first };
+}
+
+function chunkKey(x, y, size) {
+    var s = toInt(size, 10);
+    if (s < 1) s = 10;
+    var cx = Math.floor(toInt(x, 0) / s);
+    var cy = Math.floor(toInt(y, 0) / s);
+    return cx + "," + cy;
+}
+
+function parseDetectCoords(msg) {
+    var raw = msg == null ? "" : String(msg);
+    if (raw === "") return null;
+    var rawLc = lower(raw);
+    var at = indexOfStr(rawLc, "[gtbdetect]");
+    if (at < 0) return null;
+    var tail = trimStr(stripTags(raw.substring(at + 11)));
+    var i = 0;
+    while (i < tail.length) {
+        if (tail.charAt(i) === "(") {
+            var close = tail.indexOf(")", i + 1);
+            if (close > i + 1 && close - i <= 20) {
+                var inner = tail.substring(i + 1, close);
+                var comma = inner.indexOf(",");
+                if (comma > 0) {
+                    var xs = trimStr(inner.substring(0, comma));
+                    var ys = trimStr(inner.substring(comma + 1));
+                    var xv = parseInt(xs, 10);
+                    var yv = parseInt(ys, 10);
+                    if (!isNaN(xv) && !isNaN(yv) && String(xv) === xs && String(yv) === ys) {
+                        return { x: xv, y: yv, chunk: chunkKey(xv, yv, 10) };
+                    }
+                }
+            }
+        }
+        i++;
+    }
+    return { x: -1, y: -1, chunk: "" };
+}
+
+function parseVoteChatLine(line) {
+    var raw = line == null ? "" : String(line);
+    var rawLc = lower(raw);
+    var s = trimStr(stripTags(raw));
+    var lc = lower(s);
+    if (indexOfStr(lc, "vote passed.") >= 0 || indexOfStr(lc, "vote failed.") >= 0 || indexOfStr(lc, "vote canceled") >= 0) {
+        return { kind: "ended", target: "" };
+    }
+    var mark = "has voted on kicking ";
+    var at = indexOfStr(s, mark);
+    if (at >= 0) {
+        var rest = s.substring(at + mark.length);
+        var dot = rest.indexOf(".");
+        var nl = rest.indexOf("\n");
+        var end = dot;
+        if (nl >= 0 && (end < 0 || nl < end)) end = nl;
+        var tgt = end >= 0 ? rest.substring(0, end) : rest;
+        return { kind: "active", target: trimStr(tgt), isGtb: false };
+    }
+    if (indexOfStr(rawLc, "[gtbautovote]") >= 0) {
+        return { kind: "gtbVote", target: "", isGtb: true };
+    }
+    return null;
+}
+
 function boolOf(v, def) {
     if (v == null) return def;
     if (v === true || v === 1) return true;
@@ -811,6 +918,10 @@ module.exports = {
     parseStringArray: parseStringArray,
     dumpStringArray: dumpStringArray,
     formatClientCmd: formatClientCmd,
+    parseAdminActionCmd: parseAdminActionCmd,
+    chunkKey: chunkKey,
+    parseDetectCoords: parseDetectCoords,
+    parseVoteChatLine: parseVoteChatLine,
     findIndex: findIndex,
     findEntry: findEntry,
     addEntry: addEntry,
@@ -823,6 +934,7 @@ module.exports = {
     parseLangs: parseLangs,
     joinLangs: joinLangs,
     localeInList: localeInList,
+    localeMatches: localeMatches,
     langLabel: langLabel,
     parseBehaviors: parseBehaviors,
     dumpBehaviors: dumpBehaviors,
@@ -837,6 +949,7 @@ module.exports = {
     textVoteWatch: textVoteWatch,
     textVoteBack: textVoteBack,
     textInfo: textInfo,
+    textLangMismatch: textLangMismatch,
     cmpVersion: cmpVersion,
     newerAvailable: newerAvailable,
     readConfig: readConfig,

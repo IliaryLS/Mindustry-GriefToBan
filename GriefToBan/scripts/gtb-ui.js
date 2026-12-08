@@ -562,6 +562,7 @@ function buildGeneralTab(c, st){
     }, TSTR("gtb.card.basic.tip", "管理模组总开关、原版封禁联动（进服直接拒绝）\n以及投票踢人期间的临时旁观保护。"));
 
     card(TSTR("gtb.card.langs", "特定语言"), function(){
+        checkRow(TSTR("gtb.opt.langMismatchNotice", "非房主语言玩家进服提示"), c.langMismatchNotice === true, L.KEYS.langMismatchNotice);
         var row = newRow();
         if(!nil(row)){
             var modes = [
@@ -728,7 +729,7 @@ function buildBehaviors(c){
     }, tipBoom);
 
     var tipFire = TSTR("gtb.card.fire.tip",
-        "将爆炸混合物送入火力或涡轮发电机后，\n发电机会持续受损并最终爆炸点火，波及周边建筑。\n发现后立即停用发电机并拉黑责任人。");
+        "将爆炸混合物送入火力或涡轮发电机后，发电机会持续受损并爆炸点火；\n试图将矿渣通入含有石油的液体储罐（液体容器 / 储液罐 / 强化液体容器 / 强化储液罐）同样会引发火灾。\n发现后立即拦截清空并拉黑责任人。");
     card(TSTR("gtb.card.fire", "反点火"), function(){
         behaviorRow(c, "blastGen", TSTR("gtb.opt.blastGen", "反点火"));
     }, tipFire);
@@ -1106,7 +1107,7 @@ function teamText(v){
     return s;
 }
 
-function listPlayerRow(p, conf){
+function listPlayerRow(p, conf, st){
     var row = newRow();
     if(nil(row) || nil(p)) return;
     var uuid = txt(p.uuid);
@@ -1126,7 +1127,21 @@ function listPlayerRow(p, conf){
     }
 
     var trusted = (p.trusted === true) || (p.host === true) || (p.admin === true);
-    var lw = trusted ? (contentW() - 140) : (contentW() - 220);
+    var canTeam = !nil(st) && ((st.authority === true) || (st.localAdmin === true && (p.admin !== true || p.self === true)));
+    var lw = trusted
+        ? (canTeam ? (contentW() - 216) : (contentW() - 140))
+        : (canTeam ? (contentW() - 294) : (contentW() - 220));
+
+    function addTeamBtn(){
+        if(!canTeam || typeof API.openTeamPicker !== "function") return;
+        var tLab = TSTR("gtb.btn.switchTeam", "切队");
+        try {
+            var tc = row.button(tLab, act(function(){
+                API.openTeamPicker(p.id, uuid, p.name);
+            }, tLab));
+            try { tc.width(68); tc.height(32); tc.padLeft(6); } catch(eT1){ }
+        } catch(eT2){ }
+    }
 
     var lc = null;
     try { lc = row.labelWrap(line); } catch(e2){ lc = null; }
@@ -1141,6 +1156,7 @@ function listPlayerRow(p, conf){
             var tc = row.add(TSTR("gtb.badge.trusted", "[green]受信任（豁免）"));
             try { tc.right(); tc.padLeft(6); } catch(e6){ }
         } catch(e7){ }
+        addTeamBtn();
         addRow(row);
         return;
     }
@@ -1185,6 +1201,7 @@ function listPlayerRow(p, conf){
             try { cc.width(74); cc.height(32); cc.padLeft(6); } catch(e14){ }
         } catch(e15){ }
     }
+    addTeamBtn();
     addRow(row);
 }
 
@@ -1350,7 +1367,7 @@ function renderListBody(){
             var shown = 0;
             for(var i = 0; i < players.length; i++){
                 if(!L.matchesPlayerQuery(players[i], q)) continue;
-                listPlayerRow(players[i], c);
+                listPlayerRow(players[i], c, st);
                 shown++;
             }
             if(players.length === 0) subLine(TSTR("gtb.empty.online", "当前没有在线玩家。"));
@@ -1476,7 +1493,7 @@ function buildBlacklist(t, mk, api){
 
 // ---------------------------------------------------------------- 分页 4：从机反熊
 
-function buildClientTab(c){
+function buildClientTab(c, st){
     var cmds = [];
     try { cmds = L.parseStringArray(L.dumpStringArray(c.clientCmds), L.DEFAULTS.clientCmds); }
     catch(e0){ cmds = []; }
@@ -1487,7 +1504,12 @@ function buildClientTab(c){
 
     card(TSTR("gtb.card.client", "从机反熊"), function(){
         checkRow(TSTR("gtb.opt.clientAntiGrief", "启用从机反熊"), c.clientAntiGrief === true, L.KEYS.clientAntiGrief, null, null, true);
+        checkRow(TSTR("gtb.opt.clientAdminSwitch", "管理员身份自动切队旁观"), c.clientAdminSwitch === true, L.KEYS.clientAdminSwitch);
+        checkRow(TSTR("gtb.opt.clientAutoVoteYes", "已有投票时自动 /vote y 同意"), c.clientAutoVoteYes === true, L.KEYS.clientAutoVoteYes);
         numRow(TSTR("gtb.opt.clientCooldown", "触发冷却"), c.clientCooldown, L.KEYS.clientCooldown, 5, 300, TSTR("gtb.unit.sec", "秒"));
+        if(!nil(st) && st.authority === false && st.localAdmin === true){
+            subLine(TSTR("gtb.client.adminReady", "[green]当前拥有服务器管理员权限，触发规则时可直接切换目标队伍。"));
+        }
     }, TSTR("gtb.card.client.tip", "作为从机联机时只读复用上方行为规则：\n检测到同队非管理员玩家触发规则后，\n自动按顺序发送定位提示与投票踢出命令。"));
 
     card(TSTR("gtb.card.clientCmds", "自动发送命令 / 消息"), function(){
@@ -1571,7 +1593,7 @@ function buildClientTab(c){
         }
 
         subLine(TSTR("gtb.client.placeholders",
-            "占位符：{pos} 坐标  {x}/{y}  {player} 玩家名  {id} 玩家ID  {reason} 原因  {rule} 规则；图标 :zoom: :planeOutline:"));
+            "占位符：{pos} 坐标  {x}/{y}  {player} 玩家名  {id} 玩家ID  {reason} 原因  {rule} 规则；图标 :zoom: :planeOutline:；管理员指令 @team derelict"));
 
         var sampleCtx = {
             x: 120,
@@ -1656,7 +1678,7 @@ function build(t, mk, api){
     if(CUR_TAB === "behaviors"){
         buildBehaviors(c);
     } else if(CUR_TAB === "client"){
-        buildClientTab(c);
+        buildClientTab(c, st);
     } else if(CUR_TAB === "maintain"){
         buildMaintainTab(c);
     } else {

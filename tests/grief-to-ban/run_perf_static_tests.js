@@ -252,6 +252,9 @@ var FN_NAMES = [
   "eachPlayer", "isHost", "isTrusted", "isTrustedOwner", "isHumanTeam", "refreshHumanTeams",
   "checkVirus", "checkReactorNear", "stepReactor", "stepGen", "handleBlastGen", "stepLogic", "registerTabMenu", "registerSettings", "openGtbDialog", "openBlacklistDialog",
   "buildCategory", "buildSettingsTable", "isClientGuard", "clientTrigger", "drainChatQueue", "formatIcons",
+  "isLocalClientAdmin", "canSwitchTeam", "switchPlayerTeam", "openTeamPickerDialog", "hostLocale", "notifyHost", "checkHostLocaleMismatch", "isVirusCode", "playerByUuid",
+  "targetOf", "playerByLastAccessed", "isLiquidTankName", "findSlagFeederForOilTank", "handleSlagOil", "stepOilTank",
+  "onPeerChat", "scanVoteChat", "tryQueueAutoVoteYes", "broadcastThrottled",
 ];
 for (var fi = 0; fi < FN_NAMES.length; fi++) {
   F[FN_NAMES[fi]] = findFunction(clean, FN_NAMES[fi]);
@@ -1178,6 +1181,89 @@ ok(
     UI_SRC.text.indexOf('? "● " : ""') < 0,
   "isClientGuard / clientTrigger / drainChatQueue / formatIcons 与 gtb-ui buildClientTab / :add: / perP=2 就位且无选中圆点前缀",
   "从机反熊或排版护栏缺失"
+);
+
+// ================================================================ 12. v0.3.1 每秒掉帧优化、从机管理员切队与非房主语言提示
+section("v0.3.1 性能优化与切队/语言提示");
+
+ok(
+  "stepLogic 缓存代码、isVirusCode 快速拒检、watchKind 缓存方块类型、tick 250ms 提前早退、playerByUuid 空串早退",
+  clean.indexOf("GTB_LOGIC_CODE") >= 0 &&
+    F.stepLogic != null &&
+    inBody(F.stepLogic, "GTB_LOGIC_CODE[key]") &&
+    F.isVirusCode != null &&
+    inBody(F.isVirusCode, 'indexOf("@this")') &&
+    F.watchKind != null &&
+    inBody(F.watchKind, "BLOCK_KIND_CACHE") &&
+    F.tick != null &&
+    bodyPos(F.tick, "now - GTB.lastTick < 250") >= 0 &&
+    bodyPos(F.tick, "now - GTB.lastTick < 250") < bodyPos(F.tick, "isAuthority()") &&
+    F.playerByUuid != null &&
+    inBody(F.playerByUuid, 'if (uuid === "") return null;'),
+  "stepLogic 代码缓存 + isVirusCode 快速拒检 + watchKind 方块类型缓存 + tick 250ms 在 isAuthority 之前 + playerByUuid 空串早退",
+  "v0.3.1 性能优化护栏缺失"
+);
+
+ok(
+  "从机管理员直接切队、@team 指令、Tab 在线玩家切队弹窗与非房主语言进服提示",
+  F.isLocalClientAdmin != null &&
+    F.canSwitchTeam != null &&
+    F.switchPlayerTeam != null &&
+    inBody(F.switchPlayerTeam, "Call.adminRequest(") &&
+    inBody(F.switchPlayerTeam, "switchTeam") &&
+    inBody(F.clientTrigger, "switchPlayerTeam(") &&
+    inBody(F.drainChatQueue, "switchPlayerTeam(") &&
+    F.openTeamPickerDialog != null &&
+    inBody(F.openTeamPickerDialog, "closeOnBack(") &&
+    F.hostLocale != null &&
+    F.notifyHost != null &&
+    F.checkHostLocaleMismatch != null &&
+    inBody(F.checkHostLocaleMismatch, "LIB.localeMatches(") &&
+    inBody(F.checkHostLocaleMismatch, "notifyHost(") &&
+    inBody(F.onJoin, "checkHostLocaleMismatch(") &&
+    UI_SRC.ok &&
+    UI_SRC.text.indexOf("clientAdminSwitch") >= 0 &&
+    UI_SRC.text.indexOf("langMismatchNotice") >= 0 &&
+    UI_SRC.text.indexOf("openTeamPicker") >= 0,
+  "switchPlayerTeam / openTeamPickerDialog / checkHostLocaleMismatch 与 gtb-ui clientAdminSwitch / langMismatchNotice / openTeamPicker 就位",
+  "从机管理员切队或非房主语言提示契约缺失"
+);
+
+ok(
+  "targetOf 对从机反熊不受服务端 watch 列表阻断，支持 lastAccessed 兜底，以及 4 种石油储罐通入矿渣反点火拦截",
+  F.targetOf != null &&
+    inBody(F.targetOf, "isClientGuard()") &&
+    F.playerByLastAccessed != null &&
+    inBody(F.playerByLastAccessed, "lastAccessed") &&
+    F.isLiquidTankName != null &&
+    inBody(F.isLiquidTankName, '"liquid-container"') &&
+    inBody(F.isLiquidTankName, '"liquid-tank"') &&
+    inBody(F.isLiquidTankName, '"reinforced-liquid-container"') &&
+    inBody(F.isLiquidTankName, '"reinforced-liquid-tank"') &&
+    F.findSlagFeederForOilTank != null &&
+    inBody(F.findSlagFeederForOilTank, "Liquids.oil") &&
+    inBody(F.findSlagFeederForOilTank, "Liquids.slag") &&
+    inBody(F.findSlagFeederForOilTank, "getLiquidDestination") &&
+    F.stepOilTank != null &&
+    inBody(F.watchStep, "stepOilTank("),
+  "targetOf 放行 isClientGuard；playerByLastAccessed 读取 lastAccessed；isLiquidTankName 覆盖 4 种储罐且 watchStep 调 stepOilTank",
+  "targetOf / lastAccessed / 4 种石油储罐矿渣反点火契约缺失"
+);
+
+ok(
+  "全链路防重复提醒（队友协同/区域冷却/单局语言提示/广播节流）与可选自动 /vote y",
+  F.onPeerChat != null &&
+    inBody(F.bindEvents, "ET.PlayerChatEvent") &&
+    F.scanVoteChat != null &&
+    F.tryQueueAutoVoteYes != null &&
+    inBody(F.tryQueueAutoVoteYes, '"/vote y"') &&
+    inBody(F.checkHostLocaleMismatch, "GTB_LOCALE_NOTICED") &&
+    F.broadcastThrottled != null &&
+    inBody(F.checkReactorNear, "broadcastThrottled(") &&
+    UI_SRC.ok &&
+    UI_SRC.text.indexOf("clientAutoVoteYes") >= 0,
+  "onPeerChat / PlayerChatEvent / scanVoteChat / tryQueueAutoVoteYes('/vote y') / GTB_LOCALE_NOTICED / broadcastThrottled / clientAutoVoteYes 就位",
+  "防重复提醒或自动 /vote y 契约缺失"
 );
 
 (function () {

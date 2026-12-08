@@ -591,8 +591,10 @@ eq("REASON 键齐全", Object.keys(L.REASON).sort(), [
   "lang",
   "reactorBoom",
   "reactorNear",
+  "slagOil",
   "virus"
 ]);
+ok("REASON.slagOil 非空", typeof L.REASON.slagOil === "string" && L.REASON.slagOil.length > 0, "非空", L.REASON.slagOil);
 
 // ================================================================ boolOf
 sec("boolOf");
@@ -660,6 +662,7 @@ sec("多语言翻译、色卡与语言包一致性");
 eq("tr 无 translator 时走回退模板", L.tr("gtb.test.miss", "共 {0} 项，{1}", 7, "正常"), "共 7 项，正常");
 eq("tr 不对参数值里的占位符二次展开", L.tr("gtb.test.miss", "{0}:{1}", "{1}", "ok"), "{1}:ok");
 eq("reasonText 默认中文", L.reasonText("reactorBoom"), "企图引爆钍反");
+eq("reasonText slagOil 默认中文", L.reasonText("slagOil"), "矿渣通入石油储罐");
 
 L.setTranslator(function (key) {
   if (key === "gtb.test.k") return "Count={0}, Name={1}";
@@ -745,7 +748,7 @@ ok("COLOR_PRESETS 含 8 项且格式合法", Array.isArray(L.COLOR_PRESETS) && L
 // ================================================================ v0.3.0 从机反熊
 sec("v0.3.0 从机反熊: KEYS / DEFAULTS / parseStringArray / dumpStringArray / formatClientCmd / readConfig");
 
-eq("VERSION 为 0.3.0", L.VERSION, "0.3.0");
+eq("VERSION 为 0.3.1", L.VERSION, "0.3.1");
 eq("KEYS.clientAntiGrief", L.KEYS.clientAntiGrief, "grief-to-ban.client-anti-grief");
 eq("KEYS.clientCmds", L.KEYS.clientCmds, "grief-to-ban.client-cmds");
 eq("KEYS.clientCooldown", L.KEYS.clientCooldown, "grief-to-ban.client-cooldown");
@@ -796,6 +799,56 @@ const clampHighCfg = L.readConfig(function (k) {
   return undefined;
 });
 eq("readConfig clientCooldown 上限夹紧 999 -> 300", clampHighCfg.clientCooldown, 300);
+
+// ================================================================ v0.3.1 性能优化、切队与非房主语言提示
+sec("v0.3.1 切队与语言不符提示: KEYS / DEFAULTS / localeMatches / textLangMismatch / parseAdminActionCmd / readConfig");
+
+eq("KEYS.clientAdminSwitch", L.KEYS.clientAdminSwitch, "grief-to-ban.client-admin-switch");
+eq("KEYS.langMismatchNotice", L.KEYS.langMismatchNotice, "grief-to-ban.lang-mismatch-notice");
+eq("DEFAULTS.clientAdminSwitch 默认开启", L.DEFAULTS.clientAdminSwitch, true);
+eq("DEFAULTS.langMismatchNotice 默认开启", L.DEFAULTS.langMismatchNotice, true);
+
+eq("localeMatches 相同语言 en/en -> true", L.localeMatches("en", "en"), true);
+eq("localeMatches 前缀匹配 en_US/en -> true", L.localeMatches("en_US", "en"), true);
+eq("localeMatches 简繁不同 zh_CN/zh_TW -> false", L.localeMatches("zh_CN", "zh_TW"), false);
+eq("localeMatches 中英不同 en/zh_CN -> false", L.localeMatches("en", "zh_CN"), false);
+eq("localeMatches default 或空值保守放行 -> true", L.localeMatches("default", "zh_CN"), true);
+eq("localeMatches player 为空 -> true", L.localeMatches("", "zh_CN"), true);
+
+const mmMsg = L.textLangMismatch("[red]Bob", "en", "zh_CN");
+ok("textLangMismatch 包含玩家名与语言标签", mmMsg.indexOf("Bob") >= 0 && mmMsg.indexOf("English") >= 0 && mmMsg.indexOf("中文（简体）") >= 0, "Bob + English + 中文（简体）", mmMsg);
+
+eq("parseAdminActionCmd @team derelict", L.parseAdminActionCmd("@team derelict"), { action: "switchTeam", team: "derelict" });
+eq("parseAdminActionCmd @switchTeam crux（忽略大小写）", L.parseAdminActionCmd("  @switchTeam   Crux extra "), { action: "switchTeam", team: "Crux" });
+eq("parseAdminActionCmd @team 缺省参数 -> derelict", L.parseAdminActionCmd("@team"), { action: "switchTeam", team: "derelict" });
+eq("parseAdminActionCmd 非指令普通聊天 -> null", L.parseAdminActionCmd("/votekick #7 boom"), null);
+eq("parseAdminActionCmd @teamwork 前缀不误匹配 -> null", L.parseAdminActionCmd("@teamwork"), null);
+
+const v031DefCfg = L.readConfig(function () { return undefined; });
+eq("readConfig clientAdminSwitch 默认 true", v031DefCfg.clientAdminSwitch, true);
+eq("readConfig clientAutoVoteYes 默认 false", v031DefCfg.clientAutoVoteYes, false);
+eq("readConfig langMismatchNotice 默认 true", v031DefCfg.langMismatchNotice, true);
+
+const v031OffCfg = L.readConfig(function (k) {
+  if (k === L.KEYS.clientAdminSwitch) return false;
+  if (k === L.KEYS.clientAutoVoteYes) return true;
+  if (k === L.KEYS.langMismatchNotice) return "false";
+  return undefined;
+});
+eq("readConfig clientAdminSwitch=false", v031OffCfg.clientAdminSwitch, false);
+eq("readConfig clientAutoVoteYes=true", v031OffCfg.clientAutoVoteYes, true);
+eq("readConfig langMismatchNotice='false'", v031OffCfg.langMismatchNotice, false);
+
+eq("KEYS.clientAutoVoteYes", L.KEYS.clientAutoVoteYes, "grief-to-ban.client-auto-vote-yes");
+eq("DEFAULTS.clientAutoVoteYes 默认 false", L.DEFAULTS.clientAutoVoteYes, false);
+eq("chunkKey(25, 39, 10)", L.chunkKey(25, 39, 10), "2,3");
+eq("parseDetectCoords 解析 [GTBDetect]+坐标", L.parseDetectCoords("[scarlet]Bob: [GTBDetect]\uE88A(42, 99)"), { x: 42, y: 99, chunk: "4,9" });
+eq("parseDetectCoords 无坐标返回 chunk='' ", L.parseDetectCoords("[GTBDetect]\uE88A"), { x: -1, y: -1, chunk: "" });
+eq("parseDetectCoords 普通聊天 -> null", L.parseDetectCoords("hello (10,20)"), null);
+eq("parseVoteChatLine active", L.parseVoteChatLine("[lightgray]Bob has voted on kicking [orange]Alice[lightgray]. (1/2)"), { kind: "active", target: "Alice", isGtb: false });
+eq("parseVoteChatLine gtbVote", L.parseVoteChatLine("Reason: [GTBAutoVote][red]\uE81A reactor"), { kind: "gtbVote", target: "", isGtb: true });
+eq("parseVoteChatLine ended passed", L.parseVoteChatLine("[orange]Vote passed.[scarlet] Alice will be banned"), { kind: "ended", target: "" });
+eq("parseVoteChatLine 普通聊天 -> null", L.parseVoteChatLine("just chatting"), null);
 
 // ================================================================ 汇总
 function summary() {
