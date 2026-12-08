@@ -439,7 +439,13 @@ function removeBlacklist(uuid, why) {
     delete GTB.banned[LIB.trimStr(uuid)];
     swrite(LIB.KEYS.blacklist, LIB.dumpJsonArray(list));
     if (cfg0.vanillaBan) unbanVanilla(uuid);
-    broadcast(LIB.textInfo("已移出黑名单（" + (why == null ? "手动" : why) + "）：" + LIB.safeName(uuid)));
+    var p = playerByUuid(uuid);
+    var back = p != null ? restoreTeam(p) : false;
+    var label = p != null ? nameOf(p) : LIB.safeName(uuid);
+    broadcast(LIB.textInfo("已移出黑名单（" + (why == null ? "手动" : why) + "）：" + label + (back ? "，已恢复队伍" : "")));
+    if (p != null && back) {
+        try { p.sendMessage(LIB.textInfo("你已移出黑名单并恢复原队伍。")); } catch (e) { }
+    }
     return true;
 }
 
@@ -521,18 +527,33 @@ function isLogicBuild(b) {
     return isLogicBlock(b);
 }
 
-// 判据同检查器 rules/virus-logic.json：某行是 ucontrol build … 且参数里出现 @this
+// 判据同检查器 rules/virus-logic.json：剥离行内 # 注释并折叠空格/Tab 后，
+// 指令为 ucontrol build … 且包含独立参数 @this（纯字符扫描，不用正则字面量）。
 function isVirusCode(code) {
     if (code == null) return false;
     var s = String(code);
     if (s === "") return false;
     var lines = s.split("\n");
     for (var i = 0; i < lines.length; i++) {
-        var line = LIB.trimStr(lines[i]);
-        if (line === "") continue;
-        if (line.indexOf("#") === 0) continue;
-        if (line.indexOf("ucontrol build") !== 0) continue;
-        if (line.indexOf("@this") >= 0) return true;
+        var raw = lines[i];
+        var hash = raw.indexOf("#");
+        if (hash >= 0) raw = raw.substring(0, hash);
+        var tokens = [];
+        var cur = "";
+        for (var j = 0; j < raw.length; j++) {
+            var ch = raw.charAt(j);
+            if (ch === " " || ch === "\t" || ch === "\r") {
+                if (cur !== "") { tokens.push(cur); cur = ""; }
+            } else {
+                cur += ch;
+            }
+        }
+        if (cur !== "") tokens.push(cur);
+        if (tokens.length < 3) continue;
+        if (tokens[0] !== "ucontrol" || tokens[1] !== "build") continue;
+        for (var k = 2; k < tokens.length; k++) {
+            if (tokens[k] === "@this") return true;
+        }
     }
     return false;
 }
@@ -1158,11 +1179,16 @@ function tickAdmins() {
         var banned = isBanned(uuid);
         var hadTeam = GTB.origTeam[uuid] != null;
         if (!banned && !hadTeam) return;
-        if (banned) removeBlacklist(uuid, "已设为管理员");
-        // 关键：拉黑时被转成了旁观，光移出黑名单人还站在队伍 0 —— 看起来就像「没移出」
-        var back = hadTeam ? restoreTeam(p) : false;
+        var back = false;
+        if (banned) {
+            removeBlacklist(uuid, "已设为管理员");
+            back = hadTeam && GTB.origTeam[uuid] == null;
+        }
+        if (!back && hadTeam) back = restoreTeam(p);
         dbg("admin promoted " + nameOf(p) + " banned=" + banned + " team=" + back);
-        broadcast(LIB.textInfo("管理员 " + nameOf(p) + " 已移出黑名单" + (back ? "并恢复队伍" : "") + "。"));
+        if (!banned) {
+            broadcast(LIB.textInfo("管理员 " + nameOf(p) + " 已移出黑名单" + (back ? "并恢复队伍" : "") + "。"));
+        }
         try { p.sendMessage(LIB.textInfo("你已是管理员，已移出黑名单" + (back ? "并恢复队伍" : "") + "。")); } catch (e) { }
         try { uiApi.rebuild(); } catch (e2) { }
     });
@@ -1582,6 +1608,8 @@ function bindEvents() {
     Events.run(ET.Trigger.update, function () { try { tick(); } catch (err) { } });
     Events.on(ET.WorldLoadEvent, function () {
         GTB.builders = {};
+        GTB.origTeam = {};
+        GTB.vote = null;
         GTB.win.clearAll();
         GTB.afk = {};
         GTB_REACTORS = {};
@@ -1987,6 +2015,9 @@ function selfTest() {
     chk(parseHjsonVersion('name: "x"\nversion: "0.1.2"\nminGameVersion: "146"') === "0.1.2", "hjson version");
     chk(parseHjsonVersion('minGameVersion: "146"') === "", "hjson skips minGameVersion");
     chk(isVirusCode("ucontrol build 1 2 @micro-processor 0 @this") === true, "virus detect true");
+    chk(isVirusCode("  ucontrol\t\tbuild   1 2 @micro-processor 0 @this  ") === true, "virus detect multi-whitespace");
+    chk(isVirusCode("ucontrol build 1 2 @conveyor 0 0 # @this") === false, "virus ignores inline comment");
+    chk(isVirusCode("ucontrol build 1 2 @micro-processor 0 @thisVar") === false, "virus requires exact @this token");
     chk(isVirusCode("sensor x core1 @copper") === false, "virus detect false");
     var tag = fails.length === 0 ? "OK" : "FAIL";
     logInfo("selftest " + tag + " (" + fails.length + " fail)\n" + lines.join("\n"));

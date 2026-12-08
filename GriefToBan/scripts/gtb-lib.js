@@ -40,7 +40,7 @@ var DEFAULTS = {
     afkMinutes: 3,
     votekick: true,
     updateCheck: true,
-    repo: "https://github.com/EnernalIliary/Mindustry-GriefToBan",
+    repo: "https://github.com/IliaryLS/Mindustry-GriefToBan",
     theme: "",
     emph: ""
 };

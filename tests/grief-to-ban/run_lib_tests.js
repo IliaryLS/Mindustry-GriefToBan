@@ -327,7 +327,7 @@ eq(
 ok(
   "dumpBehaviors 键序末位是 firstBreak",
   /"firstBreak":true\}$/.test(bhDump),
-  '...\"firstBreak\":true}',
+  '..."firstBreak":true}',
   bhDump
 );
 eq("dumpBehaviors 只认严格 true（1 不算）", JSON.parse(L.dumpBehaviors({ interact: 1 })).interact, false);
@@ -443,7 +443,7 @@ eq("readConfig 默认 thReactorNear", cfgDef.thReactorNear, 30);
 eq("readConfig 默认 afkMinutes", cfgDef.afkMinutes, 3);
 eq("readConfig 默认 votekick", cfgDef.votekick, true);
 eq("readConfig 默认 updateCheck", cfgDef.updateCheck, true);
-eq("readConfig 默认 repo", cfgDef.repo, "https://github.com/EnernalIliary/Mindustry-GriefToBan");
+eq("readConfig 默认 repo", cfgDef.repo, "https://github.com/IliaryLS/Mindustry-GriefToBan");
 eq("readConfig 默认 theme 空串", cfgDef.theme, "");
 eq("readConfig 默认 emph 空串", cfgDef.emph, "");
 ok("readConfig 用 KEYS.langMode 取设置", seenKeys.indexOf(L.KEYS.langMode) >= 0, seenKeys);
@@ -494,7 +494,7 @@ eq("afkMinutes '999' -> 120", L.readConfig(mkRead({ [L.KEYS.afkMinutes]: "999" }
 eq("thReactorNear 0 -> 1", L.readConfig(mkRead({ [L.KEYS.thReactorNear]: 0 })).thReactorNear, 1);
 eq("thReactorNear '999' -> 200", L.readConfig(mkRead({ [L.KEYS.thReactorNear]: "999" })).thReactorNear, 200);
 
-eq("repo 空白 -> DEFAULTS.repo", L.readConfig(mkRead({ [L.KEYS.repo]: "   " })).repo, "https://github.com/EnernalIliary/Mindustry-GriefToBan");
+eq("repo 空白 -> DEFAULTS.repo", L.readConfig(mkRead({ [L.KEYS.repo]: "   " })).repo, "https://github.com/IliaryLS/Mindustry-GriefToBan");
 eq("repo 两侧空白被裁", L.readConfig(mkRead({ [L.KEYS.repo]: " https://x.example/a " })).repo, "https://x.example/a");
 
 eq(
@@ -538,18 +538,18 @@ const prefix = L.textPrefix();
 ok("textPrefix() 非空", typeof prefix === "string" && prefix.length > 0, prefix);
 contains("textPrefix 含 Grief to Ban", prefix, "Grief to Ban");
 
-const banText = L.textBan("[scarlet]Eve[white]", "短时间大量交互/指挥");
+const banText = L.textBan("[scarlet]Eve[white]", "高频恶意交互");
 contains("textBan 含 safeName 结果", banText, "Eve");
-contains("textBan 含原因", banText, "短时间大量交互/指挥");
+contains("textBan 含原因", banText, "高频恶意交互");
 contains("textBan 以 prefix 开头", banText, prefix);
 contains("textBan 用 bad 颜色", banText, L.COLOR.bad);
 notContains("textBan 不含 null", banText, "null");
 notContains("textBan 里名字的标签已被清掉", banText, "[scarlet][scr");
 
-const warnText = L.textWarn("[orange]Mallory", "放置病毒逻辑");
+const warnText = L.textWarn("[orange]Mallory", "自复制病毒逻辑");
 contains("textWarn 含 safeName 结果", warnText, "Mallory");
 contains("textWarn 以 prefix 开头", warnText, prefix);
-contains("textWarn 含原因", warnText, "放置病毒逻辑");
+contains("textWarn 含原因", warnText, "自复制病毒逻辑");
 
 const kickText = L.textKick("[blue]Trudy", "AFK");
 contains("textKick 含 safeName 结果", kickText, "Trudy");
