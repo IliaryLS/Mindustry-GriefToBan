@@ -45,6 +45,7 @@ var GTB = {
     lastTick: 0,
     lastScan: 0,
     uiHost: null,
+    catHost: null,
     listHost: null,
     listDialog: null,
     registered: false,
@@ -71,6 +72,9 @@ DEF[LIB.KEYS.updateCheck] = LIB.DEFAULTS.updateCheck;
 DEF[LIB.KEYS.repo] = LIB.DEFAULTS.repo;
 DEF[LIB.KEYS.theme] = LIB.DEFAULTS.theme;
 DEF[LIB.KEYS.emph] = LIB.DEFAULTS.emph;
+DEF[LIB.KEYS.clientAntiGrief] = LIB.DEFAULTS.clientAntiGrief;
+DEF[LIB.KEYS.clientCmds] = LIB.dumpStringArray(LIB.DEFAULTS.clientCmds);
+DEF[LIB.KEYS.clientCooldown] = LIB.DEFAULTS.clientCooldown;
 
 function sread(key) {
     var d = DEF[key];
@@ -369,6 +373,37 @@ function uuidOf(p) {
     try { return LIB.trimStr(p.uuid()); } catch (e) { return ""; }
 }
 
+function playerIdOf(p) {
+    if (p == null) return -1;
+    try {
+        if (typeof p.id === "function") return LIB.toInt(p.id(), -1);
+        if (p.id != null) return LIB.toInt(p.id, -1);
+    } catch (e) { }
+    return -1;
+}
+
+function playerKey(p) {
+    var u = uuidOf(p);
+    if (u !== "") return u;
+    var pid = playerIdOf(p);
+    return pid >= 0 ? ("id:" + pid) : "";
+}
+
+function playerByOwner(owner) {
+    if (owner == null) return null;
+    if (LIB.trimStr(owner.uuid) !== "") {
+        var op = playerByUuid(owner.uuid);
+        if (op != null) return op;
+    }
+    var pid = owner.pid != null ? LIB.toInt(owner.pid, -1) : -1;
+    if (pid < 0) return null;
+    var found = null;
+    eachPlayer(function (p) {
+        if (found == null && playerIdOf(p) === pid) found = p;
+    });
+    return found;
+}
+
 function nameOf(p) {
     try { return LIB.safeName(p.name); } catch (e) { return "?"; }
 }
@@ -410,7 +445,149 @@ function isTrustedOwner(owner) {
 
 function recordBuilder(key, p) {
     if (key == null || key === "" || p == null) return;
-    GTB.builders[key] = { uuid: uuidOf(p), name: nameOf(p), host: isHost(p) };
+    GTB.builders[key] = { uuid: uuidOf(p), pid: playerIdOf(p), name: nameOf(p), host: isHost(p) };
+}
+
+var GTB_CHAT_QUEUE = [];
+var GTB_CLIENT_CD = {};
+
+function replaceAllStr(s, needle, rep) {
+    if (s === "" || needle === "") return s;
+    var out = "";
+    var i = 0;
+    while (true) {
+        var at = s.indexOf(needle, i);
+        if (at < 0) {
+            out += s.substring(i);
+            break;
+        }
+        out += s.substring(i, at) + rep;
+        i = at + needle.length;
+    }
+    return out;
+}
+
+function iconChar(field, codeName, fallbackChar) {
+    try {
+        var Ic = Packages.mindustry.gen.Iconc;
+        if (Ic != null) {
+            if (field != null && Ic[field] != null) return String.fromCharCode(Number(Ic[field]));
+            if (codeName != null && Ic.codes != null && Ic.codes.containsKey(codeName)) {
+                return String.fromCharCode(Number(Ic.codes.get(codeName)));
+            }
+        }
+    } catch (e) { }
+    return fallbackChar;
+}
+
+function formatIcons(s) {
+    var out = s == null ? "" : String(s);
+    if (out.indexOf(":") < 0) return out;
+    out = replaceAllStr(out, ":zoom:", iconChar("zoom", "zoom", "\uE88A"));
+    out = replaceAllStr(out, ":planeOutline:", iconChar("planeOutline", "plane-outline", "\uE81A"));
+    out = replaceAllStr(out, ":plane-outline:", iconChar("planeOutline", "plane-outline", "\uE81A"));
+    out = replaceAllStr(out, ":add:", iconChar("add", "add", "\uE813"));
+    try {
+        if (out.indexOf(":") >= 0) {
+            out = String(Packages.mindustry.core.UI.formatIcons(out));
+        }
+    } catch (e) { }
+    return out;
+}
+
+function isClientGuard() {
+    if (isAuthority()) return false;
+    var cfg0 = cfg();
+    return cfg0.enable === true && cfg0.clientAntiGrief === true;
+}
+
+function isSameTeamAsLocal(p) {
+    if (p == null) return false;
+    try {
+        var lp = Vars.player;
+        if (lp == null || p === lp) return false;
+        var lt = teamIdOf(lp.team());
+        var pt = teamIdOf(p.team());
+        return lt >= 0 && pt >= 0 && lt === pt;
+    } catch (e) {
+        return false;
+    }
+}
+
+function tileCoords(tile, p) {
+    if (tile != null) {
+        try { return { x: LIB.toInt(tile.x, 0), y: LIB.toInt(tile.y, 0) }; } catch (e1) { }
+    }
+    if (p != null) {
+        try {
+            var px = Math.floor(Number(p.x) / 8);
+            var py = Math.floor(Number(p.y) / 8);
+            return { x: px, y: py };
+        } catch (e2) { }
+    }
+    return { x: 0, y: 0 };
+}
+
+function clientTrigger(p, ruleCode, reasonStr, tile) {
+    if (!isClientGuard()) return false;
+    try {
+        if (p != null) {
+            if (Vars.player != null && p === Vars.player) return false;
+            if (isTrusted(p)) return false;
+            if (!isSameTeamAsLocal(p)) return false;
+        }
+    } catch (e0) { return false; }
+
+    var cfg0 = cfg();
+    var now = nowMs();
+    var cdKey = p != null ? playerKey(p) : ("tile:" + tileKey(tile));
+    if (cdKey === "") return false;
+    var prev = GTB_CLIENT_CD[cdKey] || 0;
+    if (now - prev < cfg0.clientCooldown * 1000) return false;
+
+    var cmds = cfg0.clientCmds;
+    if (!cmds || cmds.length === 0) return false;
+
+    var xy = tileCoords(tile, p);
+    var pid = p != null ? playerIdOf(p) : -1;
+    var rawName = "";
+    try { rawName = p != null && p.name != null ? String(p.name) : ""; } catch (eN) { rawName = ""; }
+    var ctx = {
+        x: xy.x,
+        y: xy.y,
+        pos: "(" + xy.x + "," + xy.y + ")",
+        player: p != null ? nameOf(p) : "?",
+        rawPlayer: rawName,
+        id: pid >= 0 ? String(pid) : "",
+        uuid: p != null ? uuidOf(p) : "",
+        reason: reasonStr == null ? "" : String(reasonStr),
+        rule: ruleCode == null ? "" : String(ruleCode)
+    };
+
+    var sent = 0;
+    for (var i = 0; i < cmds.length; i++) {
+        var tpl = LIB.trimStr(cmds[i]);
+        if (tpl === "") continue;
+        if (p == null && (tpl.indexOf("{id}") >= 0 || tpl.indexOf("{player}") >= 0 || tpl.indexOf("{rawPlayer}") >= 0)) {
+            continue;
+        }
+        var line = formatIcons(LIB.formatClientCmd(tpl, ctx));
+        if (LIB.trimStr(line) === "") continue;
+        GTB_CHAT_QUEUE.push({ at: now + sent * 450, text: line });
+        sent++;
+    }
+    if (sent <= 0) return false;
+    GTB_CLIENT_CD[cdKey] = now;
+    dbg("client trigger " + ruleCode + " target=" + cdKey + " lines=" + sent);
+    return true;
+}
+
+function drainChatQueue(now) {
+    if (GTB_CHAT_QUEUE.length === 0) return;
+    if (GTB_CHAT_QUEUE[0].at > now) return;
+    var item = GTB_CHAT_QUEUE.shift();
+    if (item == null || LIB.trimStr(item.text) === "") return;
+    try { Call.sendChatMessage(item.text); } catch (e) { logErr("client chat: " + e); }
 }
 
 var GTB_HUMAN_TEAMS = {};
@@ -597,7 +774,7 @@ function noteInteract(p, kind) {
     if (p == null) return;
     if (isTrusted(p)) return;
     if (targetOf(p) !== "target") return;
-    var uuid = uuidOf(p);
+    var uuid = playerKey(p);
     var now = nowMs();
     var n = GTB.win.hit(uuid, now);
     var action = LIB.interactAction(n, cfg0.thInteractCount, cfg0.thInteractWarn);
@@ -607,8 +784,14 @@ function noteInteract(p, kind) {
         var detail = kind == null
             ? LIB.tr("gtb.msg.interactDetail", "{0} 秒内 {1} 次", cfg0.thInteractWindow, n)
             : LIB.tr("gtb.msg.interactDetailKind", "{0} 秒内 {1} 次（{2}）", cfg0.thInteractWindow, n, kind);
-        punish(p, LIB.reasonText("interact") + "：" + detail);
+        var fullReason = LIB.reasonText("interact") + "：" + detail;
+        if (!isAuthority()) {
+            clientTrigger(p, "interact", fullReason, null);
+            return;
+        }
+        punish(p, fullReason);
     } else if (action === "warn") {
+        if (!isAuthority()) return;
         var prevW = GTB.interactWarned[uuid] || 0;
         if (now - prevW >= cfg0.thInteractWindow * 1000) {
             GTB.interactWarned[uuid] = now;
@@ -687,6 +870,11 @@ function checkVirus(b, p) {
     try { code = b.code == null ? "" : String(b.code); } catch (e) { return false; }
     if (!isVirusCode(code)) return false;
     if (key !== "") GTB_VIRUS[key] = true;
+    if (!isAuthority()) {
+        var ownerP = p != null ? p : playerByOwner(GTB.builders[key]);
+        clientTrigger(ownerP, "virus", LIB.reasonText("virus"), b.tile);
+        return true;
+    }
     disableLogic(b);
     dbg("virus disabled " + key + " by=" + (p == null ? "-" : nameOf(p)));
     broadcast(LIB.textInfo(LIB.tr("gtb.msg.virusDisabled", "已停用 ({0}) 病毒逻辑。", key === "" ? "?" : key)));
@@ -730,7 +918,12 @@ function checkReactorNear(b, p) {
     if (d < 0) return;
     if (d > cfg0.thReactorNear) return;
     var dist = Math.round(d * 10) / 10;
-    broadcast(LIB.textWarn(nameOf(p), LIB.tr("gtb.msg.reactorNearDetail", "{0}（{1} 格 < {2} 格）", LIB.reasonText("reactorNear"), dist, cfg0.thReactorNear)));
+    var msg = LIB.tr("gtb.msg.reactorNearDetail", "{0}（{1} 格 < {2} 格）", LIB.reasonText("reactorNear"), dist, cfg0.thReactorNear);
+    if (!isAuthority()) {
+        clientTrigger(p, "reactorNear", msg, b.tile);
+        return;
+    }
+    broadcast(LIB.textWarn(nameOf(p), msg));
 }
 
 // ---------------------------------------------------------------- 反射
@@ -839,20 +1032,20 @@ var GTB_FIRST = {};
 var GTB_BREAK = {};
 
 function firstMark(p) {
-    var uuid = uuidOf(p);
+    var uuid = playerKey(p);
     if (uuid === "") return;
     GTB_FIRST[uuid] = { t: nowMs(), done: false };
 }
 
 function firstClear(p) {
     if (p == null) return;
-    var rec = GTB_FIRST[uuidOf(p)];
+    var rec = GTB_FIRST[playerKey(p)];
     if (rec != null) rec.done = true;
 }
 
 function firstPending(p) {
     if (p == null) return false;
-    var rec = GTB_FIRST[uuidOf(p)];
+    var rec = GTB_FIRST[playerKey(p)];
     return rec != null && rec.done !== true;
 }
 
@@ -860,7 +1053,7 @@ function firstPending(p) {
 // 进服后才动手的快速骚扰号才判，进服很久以后拆一块自己的东西不该被算成第一件事。
 function firstRecent(p, winSec) {
     if (p == null) return false;
-    var rec = GTB_FIRST[uuidOf(p)];
+    var rec = GTB_FIRST[playerKey(p)];
     if (rec == null || rec.done === true) return false;
     var win = LIB.toInt(winSec, 0) * 1000;
     if (win <= 0) return true;
@@ -1013,6 +1206,11 @@ function firstBreakBegin(e, p) {
     if (!isConstructBlock(cb)) return false;
     try { snap = breakSnapshot(t, cb); } catch (e3) { snap = null; }
     if (snap == null) return false;
+    if (!isAuthority()) {
+        firstClear(p);
+        clientTrigger(p, "firstBreak", LIB.reasonText("firstBreak"), t);
+        return false;
+    }
     var nm = nameOf(p);
     var key = tileKey(t);
     firstClear(p);
@@ -1044,6 +1242,11 @@ function firstBreakCheck(e, p) {
     }
     try { snap = tileSnapshot(t); } catch (e2) { snap = null; }
     var key = tileKey(t);
+    if (!isAuthority()) {
+        firstClear(p);
+        clientTrigger(p, "firstBreak", LIB.reasonText("firstBreak"), t);
+        return;
+    }
     firstClear(p);
     punish(p, LIB.REASON.firstBreak);
     if (snap == null) return;
@@ -1150,6 +1353,13 @@ function stepReactor(b, key) {
     }
     var on = getEnabled(b) === true;
     if (cfg0.bh.reactorBoom && heat > 0.0001) {
+        if (!isAuthority()) {
+            if (rec == null) {
+                GTB_REACTORS[key] = { byUs: false };
+                clientTrigger(playerByOwner(GTB.builders[key]), "reactorBoom", LIB.reasonText("reactorBoom"), b.tile);
+            }
+            return;
+        }
         if (rec == null) {
             var off = setEnabled(b, false);
             GTB_REACTORS[key] = { byUs: off === true };
@@ -1164,6 +1374,7 @@ function stepReactor(b, key) {
         }
         return;
     }
+    if (!isAuthority()) return;
     // 不再升温：只恢复「我们自己停的」，而且要先满足安全条件
     if (rec != null && rec.byUs === true && !on) {
         if (reactorSafe(b)) {
@@ -1187,6 +1398,13 @@ function handleBlastGen(b, name, key) {
     if (isTrustedOwner(GTB.builders[key])) return false;
     var on = getEnabled(b) === true;
     var rec = GTB_GENS[key];
+    if (!isAuthority()) {
+        if (rec == null) {
+            GTB_GENS[key] = { byUs: false };
+            clientTrigger(playerByOwner(GTB.builders[key]), "blastGen", LIB.reasonText("blastGen"), b.tile);
+        }
+        return false;
+    }
     if (rec != null) {
         if (on) setEnabled(b, false);
         return false;
@@ -1226,8 +1444,8 @@ function tickAfk(now) {
     if (!cfg0.enable || !cfg0.bh.afk) return;
     var limit = cfg0.afkMinutes * 60000;
     eachPlayer(function (p) {
-        var uuid = uuidOf(p);
-        if (targetOf(p) !== "target") { delete GTB.afk[uuid]; return; }
+        var uuid = playerKey(p);
+        if (uuid === "" || targetOf(p) !== "target") { if (uuid !== "") delete GTB.afk[uuid]; return; }
         var u = null;
         try { u = p.unit(); } catch (e) { u = null; }
         if (u == null) { delete GTB.afk[uuid]; return; }
@@ -1239,9 +1457,14 @@ function tickAfk(now) {
         if (moved) { rec.ax = ax; rec.ay = ay; rec.at = now; return; }
         if (now - rec.at >= limit) {
             delete GTB.afk[uuid];
+            var detail = LIB.tr("gtb.msg.afkDetail", "{0}（{1} 分钟无操作）", LIB.reasonText("afk"), cfg0.afkMinutes);
+            if (!isAuthority()) {
+                clientTrigger(p, "afk", detail, null);
+                return;
+            }
             var nm = nameOf(p);
             try { p.kick(Packages.mindustry.net.Packets.KickReason.kick); } catch (e3) { logErr("踢出失败：" + e3); }
-            broadcast(LIB.textKick(nm, LIB.tr("gtb.msg.afkDetail", "{0}（{1} 分钟无操作）", LIB.reasonText("afk"), cfg0.afkMinutes)));
+            broadcast(LIB.textKick(nm, detail));
         }
     });
 }
@@ -1332,12 +1555,19 @@ function tickAdmins() {
 
 function onJoin(p) {
     if (p == null) return;
-    if (!isAuthority()) return;
-    var uuid = uuidOf(p);
-    GTB.joinedAt[uuid] = nowMs();
-    delete GTB.afk[uuid];
+    var auth = isAuthority();
+    if (!auth && !isClientGuard()) return;
+    var uuid = playerKey(p);
+    if (uuid !== "") {
+        GTB.joinedAt[uuid] = nowMs();
+        delete GTB.afk[uuid];
+    }
     var cfg0 = cfg();
     if (!cfg0.enable) return;
+    if (!auth) {
+        if (!isTrusted(p) && targetOf(p) === "target") firstMark(p);
+        return;
+    }
     if (isTrusted(p)) {
         if (isBanned(uuid)) removeBlacklist(uuid, isHost(p) ? LIB.tr("gtb.msg.reasonHost", "房主受信任") : LIB.tr("gtb.msg.reasonAdmin", "已是管理员"));
         return;
@@ -1365,12 +1595,13 @@ function onJoin(p) {
 
 function onLeave(p) {
     if (p == null) return;
-    var uuid = uuidOf(p);
+    var uuid = playerKey(p);
     delete GTB.joinedAt[uuid];
     delete GTB.afk[uuid];
     delete GTB.origTeam[uuid];
     delete GTB.interactWarned[uuid];
     delete GTB_FIRST[uuid];
+    delete GTB_CLIENT_CD[uuid];
     if (GTB.vote != null && GTB.vote.uuid === uuid) GTB.vote = null;
     try { GTB.win.clear(uuid); } catch (e) { }
 }
@@ -1380,7 +1611,7 @@ function onLeave(p) {
 // 拆方块的第一步：Build.beginBreak 把 tile 换成 ConstructBlock 后触发，此时方块还没被移除。
 // 在这里判「进服第一个动作就是拆」，并当场把 ConstructBlock 换回原方块 —— 等于撤销这次拆除。
 function onBuildBegin(e) {
-    if (!isAuthority()) return;
+    if (!isAuthority() && !isClientGuard()) return;
     if (inEditor()) return;
     if (e.breaking !== true) return;
     var cfg0 = cfg();
@@ -1392,7 +1623,8 @@ function onBuildBegin(e) {
 }
 
 function onBuildEnd(e) {
-    if (!isAuthority()) return;
+    var auth = isAuthority();
+    if (!auth && !isClientGuard()) return;
     if (inEditor()) return;                 // 编辑器：既不改 enabled，也不记建造者
     var cfg0 = cfg();
     if (!cfg0.enable) return;
@@ -1400,9 +1632,11 @@ function onBuildEnd(e) {
     // 只有「进服后第一个动作就是拆」要处置 —— 拉黑 + 通告 + 把建筑按原样放回去。
     if (e.breaking === true) {
         var tEnd = null, pend = null, kEnd = "";
-        try { tEnd = e.tile; } catch (eT) { tEnd = null; }
-        try { kEnd = tEnd == null ? "" : tileKey(tEnd); } catch (eK) { kEnd = ""; }
-        if (kEnd !== "") pend = GTB_BREAK[kEnd] == null ? null : GTB_BREAK[kEnd];
+        if (auth) {
+            try { tEnd = e.tile; } catch (eT) { tEnd = null; }
+            try { kEnd = tEnd == null ? "" : tileKey(tEnd); } catch (eK) { kEnd = ""; }
+            if (kEnd !== "") pend = GTB_BREAK[kEnd] == null ? null : GTB_BREAK[kEnd];
+        }
         if (pend != null) {
             // begin 时已经判过（人已拉黑）：只负责把方块放回去
             if (kEnd !== "") delete GTB_BREAK[kEnd];
@@ -1453,7 +1687,7 @@ function onBuildEnd(e) {
 }
 
 function onConfig(e) {
-    if (!isAuthority()) return;
+    if (!isAuthority() && !isClientGuard()) return;
     if (inEditor()) return;
     var p = null;
     try { p = e.player; } catch (e1) { p = null; }
@@ -1523,10 +1757,10 @@ function stepLogic(b, key) {
     if (!isVirusCode(code)) return;
     GTB.stat.virus = GTB.stat.virus + 1;
     var owner = GTB.builders[key];
-    var op = owner == null ? null : playerByUuid(owner.uuid);
+    var op = owner == null ? null : playerByOwner(owner);
     // 停用与处置分开：没主 / 不在观察名单，也要把逻辑停掉
     checkVirus(b, op);
-    if (owner != null && op == null && !isTrustedOwner(owner)) addBlacklist(owner.uuid, owner.name, LIB.reasonText("virus"), true);
+    if (isAuthority() && owner != null && op == null && !isTrustedOwner(owner)) addBlacklist(owner.uuid, owner.name, LIB.reasonText("virus"), true);
 }
 
 // ---- 事件驱动观察表：只盯「有可能出事」的三类方块 ----
@@ -1677,7 +1911,7 @@ function watchStep(now) {
 }
 
 function onBuildDestroy(e) {
-    if (!isAuthority()) return;
+    if (!isAuthority() && !isClientGuard()) return;
     if (inEditor()) return;
     var k = "";
     try { k = e.tile == null ? "" : tileKey(e.tile); } catch (err) { k = ""; }
@@ -1686,7 +1920,15 @@ function onBuildDestroy(e) {
 
 function tick() {
     var now = nowMs();
-    if (!isAuthority()) return;
+    var auth = isAuthority();
+    var cguard = !auth && isClientGuard();
+    if (!auth && !cguard) {
+        if (now - GTB.lastTick < 250) return;
+        GTB.lastTick = now;
+        if (GTB_DBG_BUF.lines.length > 0 && now - GTB_DBG_BUF.at >= 500) dbgFlush();
+        flushSettings(now);
+        return;
+    }
     if (now - GTB.lastTick < 250) return;
     GTB.lastTick = now;
     // 攒批落盘：日志每 500ms 一次，设置变更最多每 1.5s 一次 autosave
@@ -1695,14 +1937,19 @@ function tick() {
     // 地图编辑器（单人沙盒）：整套防 grief 逻辑一行都不跑 —— 见 inEditor() 的注释。
     // 注意放在落盘之后：编辑器里改设置也得存得住，只是不扫世界。
     if (inEditor()) return;
+    if (cguard) {
+        try { drainChatQueue(now); } catch (eQ) { logErr("chatQueue: " + eQ); }
+    }
     try { sweepWorld(); } catch (eS) { logErr("sweep: " + eS); }
-    try { tickVote(); } catch (e) { logErr("vote: " + e); }
-    try { tickAdmins(); } catch (e2) { logErr("admins: " + e2); }
+    if (auth) {
+        try { tickVote(); } catch (e) { logErr("vote: " + e); }
+        try { tickAdmins(); } catch (e2) { logErr("admins: " + e2); }
+    }
     try { tickAfk(now); } catch (e3) { logErr("afk: " + e3); }
     // 1 秒一轮：只走三张观察表（不再扫全图）
     if (now - GTB.lastScan >= 1000) {
         GTB.lastScan = now;
-        try { refreshVanBan(); } catch (e7) { }
+        if (auth) { try { refreshVanBan(); } catch (e7) { } }
         try { watchStep(now); } catch (e4) { logErr("watch: " + e4); }
         try {
             expose("gtb.scan", "builds=" + nBuilds() + " watch=" + GTB_PERF.builds + " sweep=" + GTB_SWEEP.rounds
@@ -1724,7 +1971,7 @@ function tick() {
             dbgFlush();
         }
     }
-    try { applyBlacklistToOnline(); } catch (e6) { }
+    if (auth) { try { applyBlacklistToOnline(); } catch (e6) { } }
 }
 
 // 配置变化/新加入的人：黑名单里的在线玩家一律旁观
@@ -1768,6 +2015,8 @@ function bindEvents() {
         GTB_WATCH = { react: {}, gen: {}, logic: {} };
         GTB_FIRST = {};
         GTB_BREAK = {};
+        GTB_CHAT_QUEUE = [];
+        GTB_CLIENT_CD = {};
         GTB_SWEEP.i = 0;
         GTB_SWEEP.rounds = 0;
         GTB.lastScan = 0;
@@ -1775,7 +2024,7 @@ function bindEvents() {
         try { reload(); } catch (e) { }
         if (!GTB.tabHooked) { try { registerTabMenu(); } catch (eT) { } }
         var seeded = 0;
-        if (!inEditor()) { try { seeded = seedWatch(); } catch (eS) { seeded = 0; } }
+        if (!inEditor() && (isAuthority() || isClientGuard())) { try { seeded = seedWatch(); } catch (eS) { seeded = 0; } }
         dbg("world loaded " + authInfo() + " seeded=" + seeded + " watch=" + watchCount() + (inEditor() ? " editor=1（编辑器里本模组不工作）" : ""));
         try { dbgFlush(); } catch (e5) { }
         try { flushSettings(nowMs()); } catch (e6) { }
@@ -1975,15 +2224,23 @@ var uiApi = {
     set: function (key, value) { swrite(key, value); reload(); },
     setList: function (key, arr) { swrite(key, LIB.dumpJsonArray(arr)); reload(); },
     changed: function () { reload(); },
-    rebuild: function () {
-        var host = GTB.uiHost;
-        var listHost = GTB.listHost;
-        if (host == null && listHost == null) return;
+    rebuild: function (target) {
+        var t0 = target == null ? null : target;
+        if (t0 == null && GTB.catHost == null && GTB.uiHost == null && GTB.listHost == null) return;
         try {
             Core.app.post(function () {
-                if (GTB.uiHost != null) {
-                    try { buildSettingsTable(GTB.uiHost); } catch (e) { logErr("rebuild: " + e); }
+                var done = [];
+                function runSettings(h) {
+                    if (h == null) return;
+                    for (var i = 0; i < done.length; i++) {
+                        if (done[i] === h) return;
+                    }
+                    done.push(h);
+                    try { buildSettingsTable(h); } catch (e) { logErr("rebuild: " + e); }
                 }
+                if (t0 != null && t0 !== GTB.listHost) runSettings(t0);
+                runSettings(GTB.catHost);
+                runSettings(GTB.uiHost);
                 if (GTB.listHost != null) {
                     try { buildBlacklistTable(GTB.listHost); } catch (e2) { logErr("rebuild list: " + e2); }
                 }
@@ -1993,6 +2250,7 @@ var uiApi = {
     isAuthority: function () { return isAuthority(); },
     openBlacklist: function () { openBlacklistDialog(); },
     pickColor: function (initHex, cb) { return openColorPicker(initHex, cb); },
+    formatIcons: function (s) { return formatIcons(s); },
     theme: function () { return themeColor(); },
     emph: function () { return emphColor(); },
     status: function () { return statusObj(); },
@@ -2026,7 +2284,6 @@ var uiApi = {
 };
 
 function buildSettingsTable(t) {
-    GTB.uiHost = t;
     try { t.clearChildren(); } catch (e) { }
     if (UIMOD == null) {
         try { t.add("[scarlet]" + LIB.tr("gtb.err.noUi", "gtb-ui.js 没有加载")).row(); } catch (e2) { }
@@ -2035,6 +2292,7 @@ function buildSettingsTable(t) {
     var mk = function () { return new Packages.arc.scene.ui.layout.Table(); };
     try {
         UIMOD.build(t, mk, uiApi);
+        try { t.invalidateHierarchy(); } catch (eInv) { }
     } catch (e3) {
         logErr("界面构建失败：" + e3);
         try { t.add("[scarlet]" + LIB.tr("gtb.err.uiBuild", "界面构建失败：{0}", e3)).row(); } catch (e4) { }
@@ -2049,11 +2307,29 @@ function buildCategory() {
     } catch (e) { return; }
     var icon = null;
     try { icon = Packages.mindustry.gen.Icon.hammer; } catch (e2) { icon = null; }
-    var builder = function (t) { buildSettingsTable(t); };
+    var builder = function (t) {
+        GTB.catHost = t;
+        buildSettingsTable(t);
+    };
     try {
         if (icon != null) Vars.ui.settings.addCategory("Grief to Ban", icon, builder);
         else Vars.ui.settings.addCategory("Grief to Ban", builder);
         GTB.registered = true;
+        try {
+            Vars.ui.settings.shown(function () {
+                if (GTB.catHost != null) {
+                    try {
+                        Core.app.post(function () {
+                            if (GTB.catHost != null) {
+                                try { buildSettingsTable(GTB.catHost); } catch (eSh1) { logErr("settings shown rebuild: " + eSh1); }
+                            }
+                        });
+                    } catch (eSh2) {
+                        try { buildSettingsTable(GTB.catHost); } catch (eSh3) { }
+                    }
+                }
+            });
+        } catch (eSh) { }
         logInfo("设置分类已注册");
     } catch (e3) {
         logErr("注册设置分类失败：" + e3);
@@ -2070,6 +2346,7 @@ function buildBlacklistTable(t) {
     var mk = function () { return new Packages.arc.scene.ui.layout.Table(); };
     try {
         UIMOD.buildBlacklist(t, mk, uiApi);
+        try { t.invalidateHierarchy(); } catch (eInv) { }
     } catch (e3) {
         logErr("黑名单界面构建失败：" + e3);
         try { t.add("[scarlet]" + LIB.tr("gtb.err.uiBuild", "界面构建失败：{0}", e3)).row(); } catch (e4) { }
@@ -2175,6 +2452,7 @@ function openGtbDialog() {
     try {
         var d = new Packages.arc.scene.ui.Dialog("Grief to Ban");
         var host = new Packages.arc.scene.ui.layout.Table();
+        GTB.uiHost = host;
         buildSettingsTable(host);
         try { d.cont.pane(host).width(640).height(500).row(); }
         catch (ep) { d.cont.add(host).row(); }
@@ -2299,6 +2577,9 @@ function selfTest() {
     chk(LIB.VANILLA_SWATCHES != null && LIB.VANILLA_SWATCHES.length === 14, "vanilla swatches");
     chk(LIB.COLOR_PRESETS != null && LIB.COLOR_PRESETS.length === 8, "color presets");
     chk(LIB.tr("gtb.nonexistent.key", "fallback {0}", 42) === "fallback 42", "lib.tr fallback");
+    chk(LIB.parseStringArray('["a","b"]', []).length === 2, "lib.parseStringArray");
+    chk(LIB.formatClientCmd("[GTB]:zoom:{pos} #{id} {reason}", { x: 10, y: 20, id: "7", reason: "boom" }) === "[GTB]:zoom:(10,20) #7 boom", "lib.formatClientCmd");
+    chk(typeof isClientGuard === "function" && typeof clientTrigger === "function" && typeof drainChatQueue === "function" && typeof formatIcons === "function", "client anti-grief helpers");
     chk(typeof dbg === "function" && typeof authInfo === "function", "debug helpers");
     try { chk(diagText().indexOf("auth=") >= 0, "diag text"); } catch (eD) { lines.push("FAIL diag: " + eD); fails.push("diag"); }
     chk(readNum({ heat: 0.5 }, "heat", 0) === 0.5, "readNum public field");

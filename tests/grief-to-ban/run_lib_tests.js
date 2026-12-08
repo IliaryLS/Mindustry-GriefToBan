@@ -742,6 +742,61 @@ ok("COLOR_PRESETS 含 8 项且格式合法", Array.isArray(L.COLOR_PRESETS) && L
   }
 })();
 
+// ================================================================ v0.3.0 从机反熊
+sec("v0.3.0 从机反熊: KEYS / DEFAULTS / parseStringArray / dumpStringArray / formatClientCmd / readConfig");
+
+eq("VERSION 为 0.3.0", L.VERSION, "0.3.0");
+eq("KEYS.clientAntiGrief", L.KEYS.clientAntiGrief, "grief-to-ban.client-anti-grief");
+eq("KEYS.clientCmds", L.KEYS.clientCmds, "grief-to-ban.client-cmds");
+eq("KEYS.clientCooldown", L.KEYS.clientCooldown, "grief-to-ban.client-cooldown");
+eq("DEFAULTS.clientAntiGrief 默认关闭", L.DEFAULTS.clientAntiGrief, false);
+eq("DEFAULTS.clientCooldown 默认 30 秒", L.DEFAULTS.clientCooldown, 30);
+eq("DEFAULTS.clientCmds 含 2 条默认流程", L.DEFAULTS.clientCmds, [
+  "[GTBDetect]:zoom:{pos}",
+  "/votekick #{id} [GTBAutoVote][red]:planeOutline:[] {reason}"
+]);
+
+eq("parseStringArray 正常解析 JSON 数组", L.parseStringArray('["a","b"]', ["x"]), ["a", "b"]);
+eq("parseStringArray 空数组 [] 保留为空", L.parseStringArray("[]", ["x"]), []);
+eq("parseStringArray 非法 JSON 退回默认", L.parseStringArray("{bad", ["x"]), ["x"]);
+eq("parseStringArray 非字符串元素转字符串", L.parseStringArray('[12, true, "ok"]', []), ["12", "true", "ok"]);
+const roundSrc = ['say "hi" \\ test', "line1\nline2", "/votekick #{id}"];
+eq("dumpStringArray/parseStringArray 往返（含引号/反斜杠/换行）", L.parseStringArray(L.dumpStringArray(roundSrc), []), roundSrc);
+
+eq(
+  "formatClientCmd 替换全部占位符并生成 {pos}=(x,y)",
+  L.formatClientCmd(
+    "{pos} x={x} y={y} p={player} raw={rawPlayer} id=#{id} uuid={uuid} r={reason} rule={rule}",
+    { x: 42, y: 99, player: "[red]Bob", rawPlayer: "[red]Bob", id: 17, uuid: "u-123", reason: "boom", rule: "reactorBoom" }
+  ),
+  "(42,99) x=42 y=99 p=Bob raw=[red]Bob id=#17 uuid=u-123 r=boom rule=reactorBoom"
+);
+eq(
+  "formatClientCmd 单遍扫描防二次替换（player 含 {reason} 不再展开）",
+  L.formatClientCmd("{player}:{reason}", { player: "{reason}", reason: "grief" }),
+  "{reason}:grief"
+);
+
+const defClientCfg = L.readConfig(function () { return undefined; });
+eq("readConfig clientAntiGrief 默认 false", defClientCfg.clientAntiGrief, false);
+eq("readConfig clientCooldown 默认 30", defClientCfg.clientCooldown, 30);
+eq("readConfig clientCmds 默认 2 条", defClientCfg.clientCmds, L.DEFAULTS.clientCmds);
+
+const clampLowCfg = L.readConfig(function (k) {
+  if (k === L.KEYS.clientAntiGrief) return true;
+  if (k === L.KEYS.clientCooldown) return 1;
+  if (k === L.KEYS.clientCmds) return "[]";
+  return undefined;
+});
+eq("readConfig clientCooldown 下限夹紧 1 -> 5", clampLowCfg.clientCooldown, 5);
+eq("readConfig clientCmds='[]' 保留为空数组", clampLowCfg.clientCmds, []);
+
+const clampHighCfg = L.readConfig(function (k) {
+  if (k === L.KEYS.clientCooldown) return 999;
+  return undefined;
+});
+eq("readConfig clientCooldown 上限夹紧 999 -> 300", clampHighCfg.clientCooldown, 300);
+
 // ================================================================ 汇总
 function summary() {
   const names = Object.keys(stats);

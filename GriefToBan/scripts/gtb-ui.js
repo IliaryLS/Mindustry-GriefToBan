@@ -26,6 +26,7 @@ var ADD_REASON = "";
 
 // build / buildBlacklist 时填进来的上下文
 var T = null;
+var SETTINGS_HOST = null;
 var MK = null;
 var API = null;
 var L = null;
@@ -364,6 +365,13 @@ function infoIcon(row, text){
     } catch(e){ }
 }
 
+function fmtIcon(s){
+    if(!nil(API) && typeof API.formatIcons === "function"){
+        try { return API.formatIcons(s); } catch(e){ }
+    }
+    return txt(s);
+}
+
 function tabBar(items, curCode, onSelect){
     var row = newRow();
     if(nil(row)) return;
@@ -371,21 +379,31 @@ function tabBar(items, curCode, onSelect){
     for(var i = 0; i < items.length; i++){
         (function(code, label){
             var sel = (txt(curCode) === code);
-            var text = (sel ? "● " : "") + label;
             var made = false;
             try {
-                var cell = row.button(text, act(function(){
+                var cell = row.button(txt(label), act(function(){
                     onSelect(code);
                 }, label));
                 try { cell.width(btnW); cell.height(38); } catch(e1){ }
                 if(i + 1 < items.length){
                     try { cell.padRight(6); } catch(e2){ }
                 }
+                try {
+                    var btn = cell.get();
+                    if(!nil(btn) && typeof btn.getLabel === "function"){
+                        var lbl = btn.getLabel();
+                        if(!nil(lbl)){
+                            try { lbl.setFontScale(0.9); } catch(eS){ }
+                            try { lbl.setWrap(false); } catch(eW){ }
+                            if(sel) actorColor(lbl, emphColor());
+                        }
+                    }
+                } catch(eB){ }
                 if(sel) cellColor(cell, emphColor());
                 made = true;
             } catch(e3){ }
             if(!made){
-                try { row.add(text).padRight(6); } catch(e4){ }
+                try { row.add(txt(label)).padRight(6); } catch(e4){ }
             }
         })(items[i][0], items[i][1]);
     }
@@ -406,7 +424,7 @@ function save(key, value, what){
 }
 
 function rebuild(){
-    try { API.rebuild(); } catch(e){ notice(TSTR("gtb.ui.actionFail", "{0}失败：{1}", "rebuild", e)); }
+    try { API.rebuild(SETTINGS_HOST); } catch(e){ notice(TSTR("gtb.ui.actionFail", "{0}失败：{1}", "rebuild", e)); }
 }
 
 function cfg(){
@@ -425,13 +443,14 @@ function status(){
     return {};
 }
 
-function checkRow(label, on, key, expl, tip){
+function checkRow(label, on, key, expl, tip, rebuildAfter){
     var row = newRow();
     if(nil(row)) return null;
     var got = null;
     try {
         var cell = row.check(txt(label), on === true, act(function(b){
             save(key, truthy(b), label);
+            if(rebuildAfter === true) rebuild();
         }, label));
         try { cell.left(); } catch(e1){ }
         try { got = cell.get(); } catch(e2){ got = null; }
@@ -519,7 +538,13 @@ function buildHeader(c, st){
         try { bn = c.blacklist ? L.toInt(c.blacklist.length, 0) : 0; } catch(eB){ bn = 0; }
         try { wn = c.watch ? L.toInt(c.watch.length, 0) : 0; } catch(eW){ wn = 0; }
         var sum = TSTR("gtb.header.summary", "黑名单 {0} · 观察 {1} · 在线 {2}", bn, wn, pn);
-        if(st.authority === false) sum += " · [gray]" + TSTR("gtb.header.readonly", "只读（连别人服）");
+        if(st.authority === false){
+            if(c.enable === true && c.clientAntiGrief === true){
+                sum += " · " + TSTR("gtb.header.clientOn", "[green]● 从机反熊");
+            } else {
+                sum += " · [gray]" + TSTR("gtb.header.readonly", "只读（连别人服）");
+            }
+        }
         descLine(sum);
     });
 }
@@ -528,7 +553,7 @@ function buildHeader(c, st){
 
 function buildGeneralTab(c, st){
     card(TSTR("gtb.card.basic", "基础控制"), function(){
-        checkRow(TSTR("gtb.opt.enable", "启用 Grief to Ban"), c.enable === true, L.KEYS.enable);
+        checkRow(TSTR("gtb.opt.enable", "启用 Grief to Ban"), c.enable === true, L.KEYS.enable, null, null, true);
         checkRow(TSTR("gtb.opt.vanillaBan", "同步写入原版封禁列表"), c.vanillaBan === true, L.KEYS.vanillaBan);
         var n = 0;
         try { n = L.toInt(st.vanillaBanN, 0); } catch(e){ n = 0; }
@@ -547,20 +572,22 @@ function buildGeneralTab(c, st){
             for(var i = 0; i < modes.length; i++){
                 (function(code, label){
                     var sel = (txt(c.langMode) === code);
-                    var text = (sel ? "● " : "") + label;
                     var made = false;
                     try {
-                        var cell = row.button(text, act(function(){
+                        var cell = row.button(txt(label), act(function(){
                             save(L.KEYS.langMode, code, label);
                             rebuild();
                         }, label));
                         try { cell.height(34); } catch(e1){ }
                         try { cell.padRight(6); } catch(e2){ }
-                        if(sel) cellColor(cell, emphColor());
+                        if(sel){
+                            cellColor(cell, emphColor());
+                            try { actorColor(cell.get().getLabel(), emphColor()); } catch(eL){ }
+                        }
                         made = true;
                     } catch(e3){ }
                     if(!made){
-                        try { row.add(text).padRight(6); } catch(e4){ }
+                        try { row.add(txt(label)).padRight(6); } catch(e4){ }
                     }
                 })(modes[i][0], modes[i][1]);
             }
@@ -579,7 +606,7 @@ function buildGeneralTab(c, st){
                 if(k >= L.LANGS.length) break;
                 (function(code, label){
                     var on = arrHas(sel, code);
-                    var text = (on ? "● " : "") + label;
+                    var text = txt(label);
                     var made = false;
                     try {
                         var cell = crow.button(text, act(function(){
@@ -593,6 +620,17 @@ function buildGeneralTab(c, st){
                         }, label));
                         try { cell.width(chipW); cell.height(30); } catch(e2){ }
                         try { cell.padRight(4); } catch(e3){ }
+                        try {
+                            var cbtn = cell.get();
+                            if(!nil(cbtn) && typeof cbtn.getLabel === "function"){
+                                var clbl = cbtn.getLabel();
+                                if(!nil(clbl)){
+                                    try { clbl.setFontScale(0.9); } catch(eS){ }
+                                    try { clbl.setWrap(false); } catch(eW){ }
+                                    if(on) actorColor(clbl, emphColor());
+                                }
+                            }
+                        } catch(eB){ }
                         if(on) cellColor(cell, emphColor());
                         made = true;
                     } catch(e4){ }
@@ -836,14 +874,16 @@ function buildAppearanceCard(c){
             for(var ti = 0; ti < targets.length; ti++){
                 (function(code, lab){
                     var sel = PICK_TARGET === code;
-                    var text = (sel ? "● " : "") + lab;
                     try {
-                        var tb = trow.button(text, act(function(){
+                        var tb = trow.button(txt(lab), act(function(){
                             PICK_TARGET = code;
                             rebuild();
                         }, lab));
                         try { tb.height(30); tb.padRight(6); } catch(e3){ }
-                        if(sel) cellColor(tb, emphColor());
+                        if(sel){
+                            cellColor(tb, emphColor());
+                            try { actorColor(tb.get().getLabel(), emphColor()); } catch(eL){ }
+                        }
                     } catch(e4){ }
                 })(targets[ti][0], targets[ti][1]);
             }
@@ -864,7 +904,7 @@ function buildAppearanceCard(c){
                     var cname = TSTR(entry[2], entry[3]);
                     var curHex = PICK_TARGET === "emph" ? hex6(c.emph) : hex6(c.theme);
                     var active = curHex === hex;
-                    var btxt = (active ? "● " : "") + "[#" + hex + "]●[]";
+                    var btxt = "[#" + hex + "]●[]";
                     try {
                         var scell = srow.button(btxt, act(function(){
                             var tkey = PICK_TARGET === "emph" ? L.KEYS.emph : L.KEYS.theme;
@@ -886,7 +926,7 @@ function buildAppearanceCard(c){
             addRow(srow);
         }
 
-        // 配色组合（2x4 预设）
+        // 配色组合（4x2 预设，宽按钮防止名称溢出）
         var prowHdr = newRow();
         if(!nil(prowHdr)){
             try {
@@ -898,8 +938,8 @@ function buildAppearanceCard(c){
         }
 
         var presets = L.COLOR_PRESETS ? L.COLOR_PRESETS : [];
-        var perP = 4;
-        var pW = Math.floor((contentW() - 12 - (perP - 1) * 4) / perP);
+        var perP = 2;
+        var pW = Math.floor((contentW() - 12 - (perP - 1) * 6) / perP);
         for(var pi = 0; pi < presets.length; pi += perP){
             var prow = newRow();
             if(nil(prow)) break;
@@ -925,12 +965,23 @@ function buildAppearanceCard(c){
                         }, pname));
                         try { pcell.width(pW); pcell.height(34); } catch(e1){ }
                         if(pj + 1 < perP){
-                            try { pcell.padRight(4); } catch(e2){ }
+                            try { pcell.padRight(6); } catch(e2){ }
                         }
                         if(active) cellColor(pcell, emphColor());
                         var pel = null;
                         try { pel = pcell.get(); } catch(e3){ pel = null; }
-                        if(!nil(pel)) tipOn(pel, pname + " (#" + pTh + " / #" + pEm + ")");
+                        if(!nil(pel)){
+                            try {
+                                if(typeof pel.getLabel === "function"){
+                                    var plbl = pel.getLabel();
+                                    if(!nil(plbl)){
+                                        try { plbl.setFontScale(0.9); } catch(eS){ }
+                                        try { plbl.setWrap(false); } catch(eW){ }
+                                    }
+                                }
+                            } catch(eL){ }
+                            tipOn(pel, pname + " (#" + pTh + " / #" + pEm + ")");
+                        }
                     } catch(e4){ }
                 })(presets[pk]);
             }
@@ -1423,10 +1474,147 @@ function buildBlacklist(t, mk, api){
     }
 }
 
+// ---------------------------------------------------------------- 分页 4：从机反熊
+
+function buildClientTab(c){
+    var cmds = [];
+    try { cmds = L.parseStringArray(L.dumpStringArray(c.clientCmds), L.DEFAULTS.clientCmds); }
+    catch(e0){ cmds = []; }
+
+    function saveCmds(arr){
+        return save(L.KEYS.clientCmds, L.dumpStringArray(arr), "clientCmds");
+    }
+
+    card(TSTR("gtb.card.client", "从机反熊"), function(){
+        checkRow(TSTR("gtb.opt.clientAntiGrief", "启用从机反熊"), c.clientAntiGrief === true, L.KEYS.clientAntiGrief, null, null, true);
+        numRow(TSTR("gtb.opt.clientCooldown", "触发冷却"), c.clientCooldown, L.KEYS.clientCooldown, 5, 300, TSTR("gtb.unit.sec", "秒"));
+    }, TSTR("gtb.card.client.tip", "作为从机联机时只读复用上方行为规则：\n检测到同队非管理员玩家触发规则后，\n自动按顺序发送定位提示与投票踢出命令。"));
+
+    card(TSTR("gtb.card.clientCmds", "自动发送命令 / 消息"), function(){
+        if(cmds.length === 0){
+            subLine(TSTR("gtb.client.emptyCmds", "当前没有配置任何命令，点击下方按钮添加。"));
+        } else {
+            for(var i = 0; i < cmds.length; i++){
+                (function(idx){
+                    var crow = newRow();
+                    if(nil(crow)) return;
+                    try {
+                        var nlab = crow.add(String(idx + 1) + ".");
+                        try { nlab.width(24); nlab.left(); } catch(e1){ }
+                        cellColor(nlab, grayColor());
+                    } catch(e2){ }
+                    try {
+                        var fc = crow.field(txt(cmds[idx]), act(function(s){
+                            cmds[idx] = txt(s);
+                            saveCmds(cmds);
+                        }, "cmd-" + (idx + 1)));
+                        try { fc.width(contentW() - 154); fc.left(); fc.padRight(4); } catch(e3){ }
+                    } catch(e4){ }
+                    try {
+                        var ub = crow.button("↑", act(function(){
+                            if(idx <= 0) return;
+                            var tmp = cmds[idx - 1];
+                            cmds[idx - 1] = cmds[idx];
+                            cmds[idx] = tmp;
+                            saveCmds(cmds);
+                            rebuild();
+                        }, "up"));
+                        try { ub.width(32); ub.height(32); ub.padRight(2); } catch(e5){ }
+                    } catch(e6){ }
+                    try {
+                        var db = crow.button("↓", act(function(){
+                            if(idx + 1 >= cmds.length) return;
+                            var tmp2 = cmds[idx + 1];
+                            cmds[idx + 1] = cmds[idx];
+                            cmds[idx] = tmp2;
+                            saveCmds(cmds);
+                            rebuild();
+                        }, "down"));
+                        try { db.width(32); db.height(32); db.padRight(2); } catch(e7){ }
+                    } catch(e8){ }
+                    try {
+                        var xb = crow.button("×", act(function(){
+                            cmds.splice(idx, 1);
+                            saveCmds(cmds);
+                            rebuild();
+                        }, "del"));
+                        try { xb.width(32); xb.height(32); } catch(e9){ }
+                    } catch(e10){ }
+                    addRow(crow);
+                })(i);
+            }
+        }
+
+        var arow = newRow();
+        if(!nil(arow)){
+            var eHex = hex6(c.emph);
+            if(eHex === null) eHex = DEF_EMPH;
+            var addLab = fmtIcon("[#" + eHex + "]:add:[] " + TSTR("gtb.client.addCmd", "添加新命令"));
+            try {
+                var ab = arow.button(addLab, act(function(){
+                    var nextTpl = cmds.length === 0 ? L.DEFAULTS.clientCmds[0] : "";
+                    cmds.push(nextTpl);
+                    saveCmds(cmds);
+                    rebuild();
+                }, "addCmd"));
+                try { ab.height(34); ab.padRight(8); } catch(e1){ }
+            } catch(e2){ }
+            var rstLab = TSTR("gtb.client.resetCmds", "恢复默认");
+            try {
+                var rb = arow.button(rstLab, act(function(){
+                    saveCmds(L.DEFAULTS.clientCmds);
+                    rebuild();
+                }, rstLab));
+                try { rb.height(34); } catch(e3){ }
+            } catch(e4){ }
+            addRow(arow);
+        }
+
+        subLine(TSTR("gtb.client.placeholders",
+            "占位符：{pos} 坐标  {x}/{y}  {player} 玩家名  {id} 玩家ID  {reason} 原因  {rule} 规则；图标 :zoom: :planeOutline:"));
+
+        var sampleCtx = {
+            x: 120,
+            y: 85,
+            pos: "(120,85)",
+            player: "Griefer",
+            rawPlayer: "Griefer",
+            id: "12",
+            uuid: "abcd1234",
+            reason: L.reasonText("reactorBoom"),
+            rule: "reactorBoom"
+        };
+        var pHead = newRow();
+        if(!nil(pHead)){
+            try {
+                var ph = pHead.add(TSTR("gtb.client.preview", "示例预览："));
+                try { ph.left(); ph.padTop(4); } catch(e1){ }
+                cellColor(ph, grayColor());
+                cellScale(ph, 0.88);
+            } catch(e2){ }
+            addRow(pHead);
+        }
+        for(var pi = 0; pi < cmds.length; pi++){
+            var rawTpl = L.trimStr(cmds[pi]);
+            if(rawTpl === "") continue;
+            var rendered = fmtIcon(L.formatClientCmd(rawTpl, sampleCtx));
+            try {
+                var pc = T.labelWrap(String(pi + 1) + ". " + rendered);
+                try { pc.width(contentW() - 16); pc.left(); pc.padLeft(14); pc.padTop(1); } catch(e3){ }
+                cellColor(pc, grayColor());
+                cellScale(pc, 0.85);
+                try { pc.row(); } catch(e4){ }
+            } catch(e5){ }
+        }
+    }, TSTR("gtb.card.clientCmds.tip",
+        "按从上到下的顺序逐条发送（间隔约 0.45 秒）。\n支持原版颜色标签与 :zoom: / :planeOutline: 图标。\n仅对同队且非管理员的其它玩家触发。"));
+}
+
 // ---------------------------------------------------------------- 设置页入口
 
 function build(t, mk, api){
     T = t;
+    SETTINGS_HOST = t;
     MK = mk;
     API = api;
     THEME = null;
@@ -1458,6 +1646,7 @@ function build(t, mk, api){
     tabBar([
         ["general", TSTR("gtb.tab.general", "常规与语言")],
         ["behaviors", TSTR("gtb.tab.behaviors", "行为规则")],
+        ["client", TSTR("gtb.tab.client", "从机反熊")],
         ["maintain", TSTR("gtb.tab.maintain", "维护与外观")]
     ], CUR_TAB, function(code){
         CUR_TAB = code;
@@ -1466,6 +1655,8 @@ function build(t, mk, api){
 
     if(CUR_TAB === "behaviors"){
         buildBehaviors(c);
+    } else if(CUR_TAB === "client"){
+        buildClientTab(c);
     } else if(CUR_TAB === "maintain"){
         buildMaintainTab(c);
     } else {

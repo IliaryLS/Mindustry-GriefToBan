@@ -251,6 +251,7 @@ var FN_NAMES = [
   "onJoin", "onLeave", "noteInteract", "punish",
   "eachPlayer", "isHost", "isTrusted", "isTrustedOwner", "isHumanTeam", "refreshHumanTeams",
   "checkVirus", "checkReactorNear", "stepReactor", "stepGen", "handleBlastGen", "stepLogic", "registerTabMenu", "registerSettings", "openGtbDialog", "openBlacklistDialog",
+  "buildCategory", "buildSettingsTable", "isClientGuard", "clientTrigger", "drainChatQueue", "formatIcons",
 ];
 for (var fi = 0; fi < FN_NAMES.length; fi++) {
   F[FN_NAMES[fi]] = findFunction(clean, FN_NAMES[fi]);
@@ -1136,6 +1137,47 @@ ok(
     inBody(F.openBlacklistDialog, "closeOnBack("),
   "openGtbDialog 与 openBlacklistDialog 均调用 d.closeOnBack()",
   "openGtbDialog 或 openBlacklistDialog 缺少 closeOnBack("
+);
+
+// ================================================================ 11. v0.3.0 从机反熊、排版与设置入口交互护栏
+section("v0.3.0 从机反熊与设置交互");
+
+ok(
+  "设置分类宿主 GTB.catHost 与暂停窗宿主 GTB.uiHost 隔离且打开设置自动刷新",
+  clean.indexOf("catHost:") >= 0 &&
+    F.buildCategory != null &&
+    inBody(F.buildCategory, "GTB.catHost = t") &&
+    inBody(F.buildCategory, "Vars.ui.settings.shown") &&
+    F.buildSettingsTable != null &&
+    !inBody(F.buildSettingsTable, "GTB.uiHost = t") &&
+    inBody(F.buildSettingsTable, "invalidateHierarchy(") &&
+    F.openGtbDialog != null &&
+    inBody(F.openGtbDialog, "GTB.uiHost = host") &&
+    clean.indexOf("runSettings(GTB.catHost)") >= 0 &&
+    UI_SRC.ok &&
+    UI_SRC.text.indexOf("SETTINGS_HOST") >= 0 &&
+    UI_SRC.text.indexOf("API.rebuild(SETTINGS_HOST)") >= 0,
+  "catHost 与 uiHost 隔离，settings.shown 刷新，buildSettingsTable 触发 invalidateHierarchy()，gtb-ui 传递 SETTINGS_HOST",
+  "设置入口宿主隔离或刷新护栏缺失"
+);
+
+ok(
+  "从机反熊（clientAntiGrief）核心检测、队列发送、图标展开与界面排版契约",
+  F.isClientGuard != null &&
+    F.clientTrigger != null &&
+    F.drainChatQueue != null &&
+    inBody(F.drainChatQueue, "Call.sendChatMessage(") &&
+    F.formatIcons != null &&
+    inBody(F.formatIcons, ":zoom:") &&
+    inBody(F.formatIcons, ":planeOutline:") &&
+    inBody(F.formatIcons, ":add:") &&
+    UI_SRC.ok &&
+    UI_SRC.text.indexOf("buildClientTab") >= 0 &&
+    UI_SRC.text.indexOf(":add:") >= 0 &&
+    UI_SRC.text.indexOf("perP = 2") >= 0 &&
+    UI_SRC.text.indexOf('? "● " : ""') < 0,
+  "isClientGuard / clientTrigger / drainChatQueue / formatIcons 与 gtb-ui buildClientTab / :add: / perP=2 就位且无选中圆点前缀",
+  "从机反熊或排版护栏缺失"
 );
 
 (function () {

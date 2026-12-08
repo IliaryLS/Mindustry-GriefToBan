@@ -3,7 +3,7 @@
 // 编码约束：本文件会被 Mindustry 的 Rhino 加载，只允许 ES5 写法（var / function），
 // 禁止正则字面量（Rhino 构造期会 FAILED ASSERTION: invalid bytecode），一律手写字符扫描。
 
-var VERSION = "0.2.0";
+var VERSION = "0.3.0";
 var P = "grief-to-ban.";
 
 // 设置键（存进 Core.settings）
@@ -24,7 +24,10 @@ var K = {
     updateCheck: P + "update-check",
     repo: P + "repo",
     theme: P + "theme-color",
-    emph: P + "emph-color"
+    emph: P + "emph-color",
+    clientAntiGrief: P + "client-anti-grief",
+    clientCmds: P + "client-cmds",
+    clientCooldown: P + "client-cooldown"
 };
 
 var BH_KEYS = ["interact", "virus", "reactorNear", "reactorBoom", "blastGen", "afk", "firstBreak"];
@@ -44,7 +47,13 @@ var DEFAULTS = {
     updateCheck: true,
     repo: "https://github.com/IliaryLS/Mindustry-GriefToBan",
     theme: "",
-    emph: ""
+    emph: "",
+    clientAntiGrief: false,
+    clientCmds: [
+        "[GTBDetect]:zoom:{pos}",
+        "/votekick #{id} [GTBAutoVote][red]:planeOutline:[] {reason}"
+    ],
+    clientCooldown: 30
 };
 
 // ---------------------------------------------------------------- 多语言 / 模板
@@ -683,7 +692,81 @@ function readConfig(read) {
     if (cfg.repo === "") cfg.repo = DEFAULTS.repo;
     cfg.theme = trimStr(read(K.theme));
     cfg.emph = trimStr(read(K.emph));
+    cfg.clientAntiGrief = boolOf(read(K.clientAntiGrief), DEFAULTS.clientAntiGrief);
+    cfg.clientCmds = parseStringArray(read(K.clientCmds), DEFAULTS.clientCmds);
+    cfg.clientCooldown = clampInt(read(K.clientCooldown), 5, 300, DEFAULTS.clientCooldown);
     return cfg;
+}
+
+function parseStringArray(s, fallbackArr) {
+    var fb = [];
+    if (fallbackArr && typeof fallbackArr.length === "number") {
+        for (var k = 0; k < fallbackArr.length; k++) fb.push(String(fallbackArr[k]));
+    }
+    if (s == null) return fb;
+    if (typeof s === "object" && typeof s.length === "number") {
+        var direct = [];
+        for (var d = 0; d < s.length; d++) direct.push(s[d] == null ? "" : String(s[d]));
+        return direct;
+    }
+    var t = trimStr(s);
+    if (t === "") return fb;
+    var arr = null;
+    try { arr = JSON.parse(t); } catch (e) { return fb; }
+    if (!arr || typeof arr.length !== "number") return fb;
+    var out = [];
+    for (var i = 0; i < arr.length; i++) {
+        out.push(arr[i] == null ? "" : String(arr[i]));
+    }
+    return out;
+}
+
+function dumpStringArray(arr) {
+    if (!arr || typeof arr.length !== "number") return "[]";
+    var out = [];
+    for (var i = 0; i < arr.length; i++) {
+        out.push(arr[i] == null ? "" : String(arr[i]));
+    }
+    try { return JSON.stringify(out); } catch (e) { return "[]"; }
+}
+
+function formatClientCmd(tpl, ctx) {
+    var s = tpl == null ? "" : String(tpl);
+    if (s === "") return "";
+    var c = ctx || {};
+    var ix = toInt(c.x, 0);
+    var iy = toInt(c.y, 0);
+    var pos = c.pos != null && String(c.pos) !== "" ? String(c.pos) : ("(" + ix + "," + iy + ")");
+    var rawPlayer = c.rawPlayer != null ? String(c.rawPlayer) : (c.player == null ? "" : String(c.player));
+    var map = {
+        pos: pos,
+        x: String(ix),
+        y: String(iy),
+        player: safeName(c.player == null ? rawPlayer : c.player),
+        rawPlayer: rawPlayer,
+        id: c.id == null ? "" : String(c.id),
+        uuid: c.uuid == null ? "" : String(c.uuid),
+        reason: c.reason == null ? "" : String(c.reason),
+        rule: c.rule == null ? "" : String(c.rule)
+    };
+    var out = "";
+    var i = 0;
+    while (i < s.length) {
+        if (s.charAt(i) === "{") {
+            var close = s.indexOf("}", i + 1);
+            if (close > i + 1 && close - i <= 20) {
+                var tok = s.substring(i + 1, close);
+                if (Object.prototype.hasOwnProperty.call(map, tok)) {
+                    out += map[tok];
+                    i = close + 1;
+                    continue;
+                }
+            }
+        }
+        out += s.charAt(i);
+        i++;
+    }
+    return out;
 }
 
 function boolOf(v, def) {
@@ -725,6 +808,9 @@ module.exports = {
     clampInt: clampInt,
     parseJsonArray: parseJsonArray,
     dumpJsonArray: dumpJsonArray,
+    parseStringArray: parseStringArray,
+    dumpStringArray: dumpStringArray,
+    formatClientCmd: formatClientCmd,
     findIndex: findIndex,
     findEntry: findEntry,
     addEntry: addEntry,
