@@ -91,6 +91,9 @@ DEF[LIB.KEYS.clientCooldown] = LIB.DEFAULTS.clientCooldown;
 DEF[LIB.KEYS.clientAdminSwitch] = LIB.DEFAULTS.clientAdminSwitch;
 DEF[LIB.KEYS.clientAutoVoteYes] = LIB.DEFAULTS.clientAutoVoteYes;
 DEF[LIB.KEYS.langMismatchNotice] = LIB.DEFAULTS.langMismatchNotice;
+DEF[LIB.KEYS.firstActionNotice] = LIB.DEFAULTS.firstActionNotice;
+DEF[LIB.KEYS.exemptSelf] = LIB.DEFAULTS.exemptSelf;
+DEF[LIB.KEYS.clientTeleportBreak] = LIB.DEFAULTS.clientTeleportBreak;
 
 function sread(key) {
     var d = DEF[key];
@@ -256,11 +259,11 @@ function diagText() {
     var out = [];
     out.push("Grief to Ban v" + LIB.VERSION);
     out.push(authInfo());
-    out.push("enable=" + (cfg0.enable ? 1 : 0) + " vanillaBan=" + (cfg0.vanillaBan ? 1 : 0) + " langMode=" + cfg0.langMode + " langs=" + cfg0.langs);
+    out.push("enable=" + (cfg0.enable ? 1 : 0) + " exemptSelf=" + (cfg0.exemptSelf ? 1 : 0) + " vanillaBan=" + (cfg0.vanillaBan ? 1 : 0) + " langMode=" + cfg0.langMode + " langs=" + cfg0.langs);
     out.push("bh=" + LIB.dumpBehaviors(cfg0.bh));
     out.push("blacklist=" + cfg0.blacklist.length + " watch=" + cfg0.watch.length + " vanBan=" + (GTB.vanBan == null ? 0 : seqSize(GTB.vanBan)));
     out.push("players=" + playerCount() + " builds=" + nBuilds());
-    out.push("clientGuard=" + (cfg0.clientAntiGrief ? 1 : 0) + " adminSwitch=" + (cfg0.clientAdminSwitch ? 1 : 0) + " autoVoteYes=" + (cfg0.clientAutoVoteYes ? 1 : 0) + " localAdmin=" + (isLocalClientAdmin() ? 1 : 0) + " cmds=" + (cfg0.clientCmds ? cfg0.clientCmds.length : 0));
+    out.push("clientGuard=" + (cfg0.clientAntiGrief ? 1 : 0) + " adminSwitch=" + (cfg0.clientAdminSwitch ? 1 : 0) + " autoVoteYes=" + (cfg0.clientAutoVoteYes ? 1 : 0) + " tpBreak=" + (cfg0.clientTeleportBreak ? 1 : 0) + " localAdmin=" + (isLocalClientAdmin() ? 1 : 0) + " cmds=" + (cfg0.clientCmds ? cfg0.clientCmds.length : 0));
     out.push("stat reactors=" + GTB.stat.reactors + " hot=" + GTB.stat.hot + " logic=" + GTB.stat.logic + " virus=" + GTB.stat.virus);
     out.push("settings blacklist len=" + LIB.trimStr(sread(LIB.KEYS.blacklist)).length + " watch len=" + LIB.trimStr(sread(LIB.KEYS.watch)).length);
     var f = dbgFile();
@@ -541,6 +544,9 @@ function isAdmin(p) {
 }
 
 function isTrusted(p) {
+    try {
+        if (Vars.player != null && p === Vars.player && cfg().exemptSelf === false) return false;
+    } catch (e) { }
     return isHost(p) || isAdmin(p);
 }
 
@@ -558,6 +564,9 @@ function isAdminUuid(uuid) {
 
 function isTrustedOwner(owner) {
     if (owner == null) return false;
+    if (owner.self === true) {
+        try { if (cfg().exemptSelf === false) return false; } catch (e) { }
+    }
     if (owner.host === true || owner.trusted === true) return true;
     var u = LIB.trimStr(owner.uuid);
     if (u !== "") {
@@ -571,7 +580,9 @@ function isTrustedOwner(owner) {
 
 function recordBuilder(key, p) {
     if (key == null || key === "" || p == null) return;
-    GTB.builders[key] = { uuid: uuidOf(p), pid: playerIdOf(p), name: nameOf(p), host: isHost(p), trusted: isTrusted(p) };
+    var isSelf = false;
+    try { isSelf = (Vars.player != null && p === Vars.player); } catch (e) { isSelf = false; }
+    GTB.builders[key] = { uuid: uuidOf(p), pid: playerIdOf(p), name: nameOf(p), host: isHost(p), trusted: isTrusted(p), self: isSelf };
 }
 
 var GTB_CHAT_QUEUE = [];
@@ -913,108 +924,131 @@ function scanVoteChat(now) {
 
 function clientTrigger(p, ruleCode, reasonStr, tile) {
     if (!isClientGuard()) return false;
+    var cfg0 = cfg();
+    var isSelf = false;
     try {
         if (p != null) {
-            if (Vars.player != null && p === Vars.player) {
-                clientSkipLog(ruleCode, "self", p);
-                return false;
-            }
-            if (isTrusted(p)) {
-                clientSkipLog(ruleCode, "trusted", p);
-                return false;
-            }
-            if (!isSameTeamAsLocal(p)) {
-                clientSkipLog(ruleCode, "diffTeam", p);
-                return false;
+            isSelf = (Vars.player != null && p === Vars.player);
+            if (isSelf) {
+                if (cfg0.exemptSelf !== false) {
+                    clientSkipLog(ruleCode, "self", p);
+                    return false;
+                }
+            } else {
+                if (isTrusted(p)) {
+                    clientSkipLog(ruleCode, "trusted", p);
+                    return false;
+                }
+                if (!isSameTeamAsLocal(p)) {
+                    clientSkipLog(ruleCode, "diffTeam", p);
+                    return false;
+                }
             }
         }
     } catch (e0) { return false; }
 
-    var cfg0 = cfg();
     var now = nowMs();
     var xy = tileCoords(tile, p);
     var chunk = LIB.chunkKey(xy.x, xy.y, 10);
     var cdKey = p != null ? playerKey(p) : ("chunk:" + chunk);
     if (cdKey === "") return false;
     var prev = GTB_CLIENT_CD[cdKey] || 0;
-    if (now - prev < cfg0.clientCooldown * 1000) return false;
+    if (now - prev < cfg0.clientCooldown * 1000) {
+        clientSkipLog(ruleCode, "cooldown", p);
+        return false;
+    }
     if (p != null) GTB_CLIENT_TARGETS[nameOf(p)] = now;
 
     var cmds = cfg0.clientCmds || [];
-    var switched = false;
-    if (cfg0.clientAdminSwitch === true && p != null && isLocalClientAdmin() && canSwitchTeam(p)) {
-        switched = switchPlayerTeam(p, Team.derelict);
-    }
-
-    var peerChunkAt = GTB_PEER_DETECT["chunk:" + chunk] || 0;
-    var peerAnyAt = GTB_PEER_DETECT["any"] || 0;
-    if ((peerChunkAt > 0 && now - peerChunkAt < cfg0.clientCooldown * 1000) || (peerAnyAt > 0 && now - peerAnyAt < 3000)) {
-        GTB_CLIENT_CD[cdKey] = now;
-        clientSkipLog(ruleCode, "peerDedup", p);
-        tryQueueAutoVoteYes(now);
-        return switched;
-    }
-
+    var canAdminSwitch = (cfg0.clientAdminSwitch === true && p != null && isLocalClientAdmin() && canSwitchTeam(p));
     var pid = p != null ? playerIdOf(p) : -1;
-    var rawName = "";
-    try { rawName = p != null && p.name != null ? String(p.name) : ""; } catch (eN) { rawName = ""; }
-    var ctx = {
-        x: xy.x,
-        y: xy.y,
-        pos: "(" + xy.x + "," + xy.y + ")",
-        player: p != null ? nameOf(p) : "?",
-        rawPlayer: rawName,
-        id: pid >= 0 ? String(pid) : "",
-        uuid: p != null ? uuidOf(p) : "",
-        reason: reasonStr == null ? "" : String(reasonStr),
-        rule: ruleCode == null ? "" : String(ruleCode)
-    };
+    var switched = false;
 
-    var voteActive = GTB_ACTIVE_VOTE.target !== "" && (now - GTB_ACTIVE_VOTE.at < 30000);
-    var jitter = 200 + Math.floor(Math.random() * 450);
-    var sent = 0;
-    for (var i = 0; i < cmds.length; i++) {
-        var tpl = LIB.trimStr(cmds[i]);
-        if (tpl === "") continue;
-        if (p == null && (tpl.indexOf("{id}") >= 0 || tpl.indexOf("{player}") >= 0 || tpl.indexOf("{rawPlayer}") >= 0)) {
-            continue;
-        }
-        var line = formatIcons(LIB.formatClientCmd(tpl, ctx));
-        if (LIB.trimStr(line) === "") continue;
-        var actCmd = LIB.parseAdminActionCmd(line);
-        if (actCmd != null) {
-            if (p != null && canSwitchTeam(p)) {
-                GTB_CHAT_QUEUE.push({ at: now + sent * 450, kind: "switchTeam", targetId: pid, targetUuid: uuidOf(p), team: actCmd.team });
-                sent++;
+    try {
+        var peerChunkAt = GTB_PEER_DETECT["chunk:" + chunk] || 0;
+        var peerAnyAt = GTB_PEER_DETECT["any"] || 0;
+        if ((peerChunkAt > 0 && now - peerChunkAt < cfg0.clientCooldown * 1000) || (peerAnyAt > 0 && now - peerAnyAt < 3000)) {
+            GTB_CLIENT_CD[cdKey] = now;
+            clientSkipLog(ruleCode, "peerDedup", p);
+            var didVoteYes = tryQueueAutoVoteYes(now);
+            if (canAdminSwitch) {
+                GTB_CHAT_QUEUE.push({ at: now + (didVoteYes ? 650 : 350), kind: "switchTeam", targetId: pid, targetUuid: uuidOf(p), team: Team.derelict });
+                switched = true;
             }
-            continue;
+            return switched;
         }
-        var isVoteKickCmd = LIB.startsWith(LIB.lower(LIB.trimStr(line)), "/votekick");
-        if (isVoteKickCmd) {
-            if (voteActive) {
-                if (cfg0.clientAutoVoteYes === true && p != null && nameOf(p) === GTB_ACTIVE_VOTE.target) {
-                    tryQueueAutoVoteYes(now);
+
+        var rawName = "";
+        try { rawName = p != null && p.name != null ? String(p.name) : ""; } catch (eN) { rawName = ""; }
+        var ctx = {
+            x: xy.x,
+            y: xy.y,
+            pos: "(" + xy.x + "," + xy.y + ")",
+            player: p != null ? nameOf(p) : "?",
+            rawPlayer: rawName,
+            id: pid >= 0 ? String(pid) : "",
+            uuid: p != null ? uuidOf(p) : "",
+            reason: reasonStr == null ? "" : String(reasonStr),
+            rule: ruleCode == null ? "" : String(ruleCode)
+        };
+
+        var voteActive = GTB_ACTIVE_VOTE.target !== "" && (now - GTB_ACTIVE_VOTE.at < 30000);
+        var jitter = 200 + Math.floor(Math.random() * 450);
+        var sent = 0;
+        var hasSwitchCmd = false;
+        for (var i = 0; i < cmds.length; i++) {
+            var tpl = LIB.trimStr(cmds[i]);
+            if (tpl === "") continue;
+            if (p == null && (tpl.indexOf("{id}") >= 0 || tpl.indexOf("{player}") >= 0 || tpl.indexOf("{rawPlayer}") >= 0)) {
+                continue;
+            }
+            var line = formatIcons(LIB.formatClientCmd(tpl, ctx));
+            if (LIB.trimStr(line) === "") continue;
+            var actCmd = LIB.parseAdminActionCmd(line);
+            if (actCmd != null) {
+                if (p != null && canSwitchTeam(p)) {
+                    GTB_CHAT_QUEUE.push({ at: now + jitter + sent * 450, kind: "switchTeam", targetId: pid, targetUuid: uuidOf(p), team: actCmd.team });
+                    sent++;
+                    hasSwitchCmd = true;
                 }
                 continue;
             }
-            GTB_ACTIVE_VOTE.voted = true;
+            var isVoteKickCmd = LIB.startsWith(LIB.lower(LIB.trimStr(line)), "/votekick");
+            if (isVoteKickCmd) {
+                if (isSelf) continue;
+                if (voteActive) {
+                    if (cfg0.clientAutoVoteYes === true && p != null && nameOf(p) === GTB_ACTIVE_VOTE.target) {
+                        tryQueueAutoVoteYes(now);
+                    }
+                    continue;
+                }
+                GTB_ACTIVE_VOTE.voted = true;
+            }
+            GTB_CHAT_QUEUE.push({
+                at: now + jitter + sent * 450,
+                kind: "chat",
+                text: line,
+                chunk: chunk,
+                isDetect: LIB.lower(line).indexOf("[gtbdetect]") >= 0
+            });
+            sent++;
         }
-        GTB_CHAT_QUEUE.push({
-            at: now + jitter + sent * 450,
-            kind: "chat",
-            text: line,
-            chunk: chunk,
-            isDetect: LIB.lower(line).indexOf("[gtbdetect]") >= 0
-        });
-        sent++;
+        if (canAdminSwitch && !hasSwitchCmd) {
+            GTB_CHAT_QUEUE.push({ at: now + jitter + sent * 450 + 250, kind: "switchTeam", targetId: pid, targetUuid: uuidOf(p), team: Team.derelict });
+            switched = true;
+        }
+        if (sent <= 0 && !switched) {
+            clientSkipLog(ruleCode, "noCmd", p);
+            return false;
+        }
+        GTB_CLIENT_CD[cdKey] = now;
+        dbg("client trigger " + ruleCode + " target=" + cdKey + " lines=" + sent + " switchQueued=" + (switched ? 1 : 0));
+        return true;
+    } catch (eCT) {
+        dbg("client trigger err: " + eCT);
+        logErr("clientTrigger: " + eCT);
+        return switched;
     }
-    if (sent <= 0 && !switched) {
-        clientSkipLog(ruleCode, "noCmd", p);
-        return false;
-    }
-    GTB_CLIENT_CD[cdKey] = now;
-    dbg("client trigger " + ruleCode + " target=" + cdKey + " lines=" + sent + " switched=" + (switched ? 1 : 0));
-    return true;
 }
 
 function drainChatQueue(now) {
@@ -1028,7 +1062,134 @@ function drainChatQueue(now) {
         return;
     }
     if (LIB.trimStr(item.text) === "") return;
-    try { Call.sendChatMessage(item.text); } catch (e) { logErr("client chat: " + e); }
+    try {
+        Call.sendChatMessage(item.text);
+        dbg("client chat sent: " + item.text);
+    } catch (e) {
+        dbg("client chat err: " + e);
+        logErr("client chat: " + e);
+    }
+}
+
+var GTB_TP_BREAK = { queue: [], queued: {}, active: null, orig: null };
+
+function resetClientTeleportBreak() {
+    GTB_TP_BREAK = { queue: [], queued: {}, active: null, orig: null };
+}
+
+function addBreakPlanToUnit(u, tile) {
+    if (u == null || tile == null) return false;
+    try {
+        var bp = new Packages.mindustry.entities.units.BuildPlan(tile.x, tile.y);
+        u.addBuild(bp, false);
+        return true;
+    } catch (e) {
+        try {
+            Vars.control.input.breakBlock(tile.x, tile.y);
+            return true;
+        } catch (e2) {
+            return false;
+        }
+    }
+}
+
+function teleportUnitTo(u, x, y) {
+    if (u == null) return false;
+    try {
+        u.set(x, y);
+        if (u.vel != null) u.vel.set(0, 0);
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+function queueClientTeleportBreak(b, p, ruleCode) {
+    if (!isClientGuard()) return false;
+    var cfg0 = cfg();
+    if (cfg0.clientTeleportBreak !== true) return false;
+    if (b == null || b.tile == null) return false;
+    if (p != null) {
+        var isSelf = false;
+        try { isSelf = (Vars.player != null && p === Vars.player); } catch (eS) { isSelf = false; }
+        if (isSelf) {
+            if (cfg0.exemptSelf !== false) return false;
+        } else if (isTrusted(p)) {
+            return false;
+        }
+    }
+    var lt = localTeamOf();
+    try { if (lt == null || b.team !== lt) return false; } catch (eT) { return false; }
+    var lp = null, u = null;
+    try { lp = Vars.player; u = lp == null ? null : lp.unit(); } catch (eU) { u = null; }
+    if (lp == null || u == null || u.dead === true) return false;
+    try { if (lp.isBuilder() !== true) return false; } catch (eB) { return false; }
+    var key = tileKey(b.tile);
+    if (key === "" || GTB_TP_BREAK.queued[key] === true) return false;
+    GTB_TP_BREAK.queued[key] = true;
+    GTB_TP_BREAK.queue.push({
+        key: key,
+        tile: b.tile,
+        build: b,
+        x: Number(b.x),
+        y: Number(b.y),
+        rule: ruleCode == null ? "" : String(ruleCode),
+        startedAt: 0
+    });
+    return true;
+}
+
+function stepClientTeleportBreak(now) {
+    if (!isClientGuard() || cfg().clientTeleportBreak !== true) {
+        if (GTB_TP_BREAK.active != null || GTB_TP_BREAK.queue.length > 0) resetClientTeleportBreak();
+        return;
+    }
+    var lp = null, u = null, lt = localTeamOf();
+    try { lp = Vars.player; u = lp == null ? null : lp.unit(); } catch (eU) { u = null; }
+    var canBuild = (lp != null && u != null && u.dead !== true && lt != null);
+    if (canBuild) {
+        try { canBuild = (lp.isBuilder() === true); } catch (eB) { canBuild = false; }
+    }
+    if (!canBuild) {
+        if (GTB_TP_BREAK.active != null || GTB_TP_BREAK.queue.length > 0) resetClientTeleportBreak();
+        return;
+    }
+    if (GTB_TP_BREAK.active != null) {
+        var act = GTB_TP_BREAK.active;
+        var stillSameTeam = false;
+        try { stillSameTeam = (act.build != null && act.build.team === lt); } catch (eT) { stillSameTeam = false; }
+        if (!watchLive(act.build) || !stillSameTeam || now - act.startedAt > 6000) {
+            delete GTB_TP_BREAK.queued[act.key];
+            GTB_TP_BREAK.active = null;
+            dbg("client tpBreak end " + act.rule + " at " + act.key + " live=" + (watchLive(act.build) ? 1 : 0));
+        } else {
+            teleportUnitTo(u, act.x, act.y);
+            try { if (u.plans != null && u.plans.size === 0) addBreakPlanToUnit(u, act.tile); } catch (eP) { }
+            return;
+        }
+    }
+    while (GTB_TP_BREAK.active == null && GTB_TP_BREAK.queue.length > 0) {
+        var next = GTB_TP_BREAK.queue.shift();
+        if (next == null) continue;
+        var nextTeamOk = false;
+        try { nextTeamOk = (next.build != null && next.build.team === lt); } catch (eT2) { nextTeamOk = false; }
+        if (!watchLive(next.build) || !nextTeamOk) {
+            delete GTB_TP_BREAK.queued[next.key];
+            continue;
+        }
+        if (GTB_TP_BREAK.orig == null) GTB_TP_BREAK.orig = { x: Number(u.x), y: Number(u.y) };
+        next.startedAt = now;
+        GTB_TP_BREAK.active = next;
+        teleportUnitTo(u, next.x, next.y);
+        addBreakPlanToUnit(u, next.tile);
+        dbg("client tpBreak start " + next.rule + " at " + next.key);
+        return;
+    }
+    if (GTB_TP_BREAK.active == null && GTB_TP_BREAK.queue.length === 0 && GTB_TP_BREAK.orig != null) {
+        teleportUnitTo(u, GTB_TP_BREAK.orig.x, GTB_TP_BREAK.orig.y);
+        GTB_TP_BREAK.orig = null;
+        dbg("client tpBreak return");
+    }
 }
 
 var GTB_HUMAN_TEAMS = {};
@@ -1369,6 +1530,7 @@ function checkReactorNear(b, p) {
     var dist = Math.round(d * 10) / 10;
     var msg = LIB.tr("gtb.msg.reactorNearDetail", "{0}（{1} 格 < {2} 格）", LIB.reasonText("reactorNear"), dist, cfg0.thReactorNear);
     if (!isAuthority()) {
+        queueClientTeleportBreak(b, p, "reactorNear");
         clientTrigger(p, "reactorNear", msg, b.tile);
         return;
     }
@@ -1511,6 +1673,38 @@ function firstRecent(p, winSec) {
     return (nowMs() - LIB.toInt(rec.t, 0)) <= win;
 }
 
+function localNotice(msg) {
+    try {
+        if (Vars.player != null) Vars.player.sendMessage(msg);
+    } catch (e) { }
+    dbg("localNotice: " + LIB.stripTags(msg));
+}
+
+function blockLabelOf(blockOrBuild) {
+    if (blockOrBuild == null) return "";
+    try {
+        var blk = blockOrBuild.block != null ? blockOrBuild.block : blockOrBuild;
+        if (blk == null) return "";
+        if (blk.localizedName != null && String(blk.localizedName) !== "") return String(blk.localizedName);
+        if (blk.name != null) return String(blk.name);
+    } catch (e) { }
+    return "";
+}
+
+function reportFirstAction(p, kindText, tile, blockOrBuild) {
+    if (p == null || !firstPending(p)) return false;
+    firstClear(p);
+    if (isTrusted(p)) return false;
+    if (cfg().firstActionNotice !== true) return false;
+    var detail = kindText == null ? "" : String(kindText);
+    var bLabel = blockLabelOf(blockOrBuild);
+    if (bLabel !== "") detail += " " + bLabel;
+    var tk = tile == null ? "" : tileKey(tile);
+    if (tk !== "") detail += " (" + tk + ")";
+    localNotice(LIB.textFirstAction(nameOf(p), detail));
+    return true;
+}
+
 // 建筑里装的物品 / 液体：content 表的每一项都问一次，只留数量 > 0 的。
 // 不用 ItemModule.each(LiquidModule.each)：那是 Java 单方法接口，无头环境里传 JS 函数不一定认。
 function itemSnapshot(m) {
@@ -1649,7 +1843,6 @@ function firstBreakBegin(e, p) {
     if (p == null || !firstPending(p)) return false;
     var cfg0 = cfg();
     if (!cfg0.enable || !cfg0.bh.firstBreak) { firstClear(p); return false; }
-    if (!firstRecent(p, cfg0.thInteractWindow)) { firstClear(p); return false; }
     if (isTrusted(p) || targetOf(p) !== "target") { firstClear(p); return false; }
     var t = null, cb = null, snap = null;
     try { t = e.tile; } catch (e1) { t = null; }
@@ -1657,6 +1850,7 @@ function firstBreakBegin(e, p) {
     if (!isConstructBlock(cb)) return false;
     try { snap = breakSnapshot(t, cb); } catch (e3) { snap = null; }
     if (snap == null) return false;
+    reportFirstAction(p, LIB.tr("gtb.act.break", "拆除"), t, snap.block);
     if (!isAuthority()) {
         firstClear(p);
         clientTrigger(p, "firstBreak", LIB.reasonText("firstBreak"), t);
@@ -1682,7 +1876,6 @@ function firstBreakCheck(e, p) {
     if (p == null || !firstPending(p)) return;
     var cfg0 = cfg();
     if (!cfg0.enable || !cfg0.bh.firstBreak) { firstClear(p); return; }
-    if (!firstRecent(p, cfg0.thInteractWindow)) { firstClear(p); return; }
     if (isTrusted(p) || targetOf(p) !== "target") { firstClear(p); return; }
     var t = null, cur = null, snap = null;
     try { t = e.tile; } catch (e1) { t = null; }
@@ -1693,6 +1886,7 @@ function firstBreakCheck(e, p) {
     }
     try { snap = tileSnapshot(t); } catch (e2) { snap = null; }
     var key = tileKey(t);
+    reportFirstAction(p, LIB.tr("gtb.act.break", "拆除"), t, snap != null ? snap.block : cur);
     if (!isAuthority()) {
         firstClear(p);
         clientTrigger(p, "firstBreak", LIB.reasonText("firstBreak"), t);
@@ -1814,6 +2008,7 @@ function stepReactor(b, key) {
                 GTB_REACTORS[key] = { byUs: false };
                 var rp = playerByOwner(rOwner);
                 if (rp == null) rp = playerByLastAccessed(b);
+                queueClientTeleportBreak(b, rp, "reactorBoom");
                 clientTrigger(rp, "reactorBoom", LIB.reasonText("reactorBoom"), b.tile);
             }
             return;
@@ -1861,6 +2056,7 @@ function handleBlastGen(b, name, key) {
             GTB_GENS[key] = { byUs: false };
             var gp = playerByOwner(GTB.builders[key]);
             if (gp == null) gp = playerByLastAccessed(b);
+            queueClientTeleportBreak(b, gp, "blastGen");
             clientTrigger(gp, "blastGen", LIB.reasonText("blastGen"), b.tile);
         }
         return false;
@@ -2292,11 +2488,14 @@ function onBuildEnd(e) {
         var u = e.unit;
         if (u != null) p = u.getPlayer();
     } catch (err) { p = null; }
-    firstClear(p);
     // 建造不计入「交互」：正常铺产线 10 秒 20 块很常见，计入会误伤；
     // 交互只统计方块配置 / 控单位 / 指挥（见 onConfig 与 UnitControlEvent/BuildingCommandEvent）。
     var b = null;
     try { b = e.tile == null ? null : e.tile.build; } catch (e2) { b = null; }
+    if (p != null) {
+        reportFirstAction(p, LIB.tr("gtb.act.build", "建造"), e.tile, b);
+        firstClear(p);
+    }
     if (b == null) return;
     var bk = tileKey(e.tile);
     if (bk !== "") {
@@ -2331,7 +2530,6 @@ function onConfig(e) {
     var cfg0 = cfg();
     if (!cfg0.enable) return;
     if (p != null) {
-        firstClear(p);
         var b = null;
         try { b = e.tile == null ? null : e.tile.build; } catch (e2) { b = null; }
         var ck = tileKey(e.tile);
@@ -2346,6 +2544,9 @@ function onConfig(e) {
                 recordBuilder(ck, p);
             }
         }
+        var isFirstCfg = firstPending(p);
+        reportFirstAction(p, LIB.tr("gtb.act.config", "更改设置"), e.tile, b);
+        firstClear(p);
         if (isTrusted(p)) {
             if (ck !== "") {
                 delete GTB_REACTORS[ck];
@@ -2354,6 +2555,14 @@ function onConfig(e) {
                 delete GTB_LOGIC_CODE[ck];
                 delete GTB_SLAG_OIL[ck];
                 delete GTB_REACTOR_SKIP[ck];
+            }
+            return;
+        }
+        if (isFirstCfg && cfg0.bh.firstBreak === true && targetOf(p) === "target") {
+            if (!isAuthority()) {
+                clientTrigger(p, "firstBreak", LIB.reasonText("firstBreak"), e.tile);
+            } else {
+                punish(p, LIB.REASON.firstBreak);
             }
             return;
         }
@@ -2634,6 +2843,7 @@ function tick() {
     if (cguard) {
         try { scanVoteChat(now); } catch (eV) { }
         try { drainChatQueue(now); } catch (eQ) { logErr("chatQueue: " + eQ); }
+        try { stepClientTeleportBreak(now); } catch (eTP) { logErr("tpBreak: " + eTP); }
     }
     try { sweepWorld(); } catch (eS) { logErr("sweep: " + eS); }
     if (auth) {
@@ -2656,7 +2866,7 @@ function tick() {
         if (now - GTB_DBG.lastBeat >= 10000) {
             GTB_DBG.lastBeat = now;
             var c = cfg();
-            dbg("beat " + authInfo() + " en=" + (c.enable ? 1 : 0) + " players=" + playerCount()
+            dbg("beat " + authInfo() + " en=" + (c.enable ? 1 : 0) + " cg=" + (c.clientAntiGrief ? 1 : 0) + " exSelf=" + (c.exemptSelf ? 1 : 0) + " tpBk=" + (c.clientTeleportBreak ? 1 : 0) + " players=" + playerCount()
                 + " builds=" + nBuilds() + " watch=" + GTB_PERF.builds + " sweep=" + GTB_SWEEP.rounds
                 + " react=" + GTB.stat.reactors + " hot=" + GTB.stat.hot
                 + " logic=" + GTB.stat.logic + " virus=" + GTB.stat.virus
@@ -2693,8 +2903,24 @@ function bindEvents() {
     Events.on(ET.BlockBuildBeginEvent, function (e) { try { onBuildBegin(e); } catch (err) { logErr("buildBegin: " + err); } });
     Events.on(ET.ConfigEvent, function (e) { try { onConfig(e); } catch (err) { logErr("config: " + err); } });
     Events.on(ET.BlockDestroyEvent, function (e) { try { onBuildDestroy(e); } catch (err) { } });
-    Events.on(ET.UnitControlEvent, function (e) { try { if (e.player != null) noteInteract(e.player, LIB.tr("gtb.msg.kindUnit", "控单位")); } catch (err) { } });
-    Events.on(ET.BuildingCommandEvent, function (e) { try { if (e.player != null) noteInteract(e.player, LIB.tr("gtb.msg.kindCommand", "指挥方块")); } catch (err) { } });
+    Events.on(ET.UnitControlEvent, function (e) {
+        try {
+            if (e.player != null) {
+                reportFirstAction(e.player, LIB.tr("gtb.msg.kindUnit", "控单位"), null, null);
+                noteInteract(e.player, LIB.tr("gtb.msg.kindUnit", "控单位"));
+            }
+        } catch (err) { }
+    });
+    Events.on(ET.BuildingCommandEvent, function (e) {
+        try {
+            if (e.player != null) {
+                var bt = null;
+                try { bt = e.building != null ? e.building.tile : null; } catch (eB) { bt = null; }
+                reportFirstAction(e.player, LIB.tr("gtb.msg.kindCommand", "指挥方块"), bt, e.building);
+                noteInteract(e.player, LIB.tr("gtb.msg.kindCommand", "指挥方块"));
+            }
+        } catch (err) { }
+    });
     Events.run(ET.Trigger.update, function () { try { tick(); } catch (err) { } });
     Events.on(ET.WorldLoadEvent, function () {
         GTB.builders = {};
@@ -2724,6 +2950,7 @@ function bindEvents() {
         GTB_BREAK = {};
         GTB_CHAT_QUEUE = [];
         GTB_CLIENT_CD = {};
+        resetClientTeleportBreak();
         GTB_SWEEP.i = 0;
         GTB_SWEEP.rounds = 0;
         GTB.lastScan = 0;
@@ -3279,7 +3506,7 @@ function selfTest() {
     chk(w.count("k", 2600) === 0, "lib.Window.expire");
     chk(LIB.cmpVersion("1.2.10", "1.2.9") === 1, "lib.cmpVersion");
     var c = LIB.readConfig(function () { return undefined; });
-    chk(c.enable === true && c.langMode === "off" && c.thReactorNear === 30, "lib.readConfig defaults");
+    chk(c.enable === true && c.langMode === "off" && c.thReactorNear === 30 && c.exemptSelf === true, "lib.readConfig defaults");
     chk(LIB.dumpBehaviors(c.bh) === LIB.dumpBehaviors(LIB.DEFAULTS.bh), "lib.behaviors roundtrip");
     chk(LIB.isVirusProbe === undefined, "no stray export");
     // gtb-ui.js 在 main.js:8 就 require 了：这条同时证明"界面模块能在 Rhino 里解析并导出 build"
@@ -3300,12 +3527,14 @@ function selfTest() {
     chk(LIB.localeMatches("en_US", "en") === true && LIB.localeMatches("zh_CN", "zh_TW") === false, "lib.localeMatches");
     chk(LIB.parseAdminActionCmd("@team derelict").action === "switchTeam", "lib.parseAdminActionCmd");
     chk(typeof isClientGuard === "function" && typeof clientTrigger === "function" && typeof drainChatQueue === "function" && typeof formatIcons === "function", "client anti-grief helpers");
+    chk(typeof queueClientTeleportBreak === "function" && typeof stepClientTeleportBreak === "function" && LIB.DEFAULTS.clientTeleportBreak === false, "client teleport-break helpers");
     chk(typeof isLocalClientAdmin === "function" && typeof canSwitchTeam === "function" && typeof switchPlayerTeam === "function", "admin team-switch helpers");
     chk(typeof hostLocale === "function" && typeof checkHostLocaleMismatch === "function", "host locale mismatch helpers");
     chk(typeof playerByLastAccessed === "function" && typeof isLiquidTankName === "function" && typeof stepOilTank === "function", "oil-slag tank helpers");
     chk(typeof onPeerChat === "function" && typeof scanVoteChat === "function" && typeof tryQueueAutoVoteYes === "function" && typeof broadcastThrottled === "function", "dedup & auto-vote helpers");
     chk(LIB.parseDetectCoords("[GTBDetect]\uE88A(12,34)").chunk === "1,3", "lib.parseDetectCoords");
     chk(LIB.parseVoteChatLine("Bob has voted on kicking Alice. (1/2)").kind === "active", "lib.parseVoteChatLine");
+    chk(typeof reportFirstAction === "function" && LIB.textFirstAction("Bob", "建造").indexOf("Bob") >= 0, "first-action report helpers");
     chk(isLiquidTankName("liquid-container") && isLiquidTankName("liquid-tank") && isLiquidTankName("reinforced-liquid-container") && isLiquidTankName("reinforced-liquid-tank"), "4 liquid tank names");
     chk(typeof LIB.REASON.slagOil === "string" && LIB.REASON.slagOil.length > 0, "slagOil reason");
     chk(typeof dbg === "function" && typeof authInfo === "function", "debug helpers");

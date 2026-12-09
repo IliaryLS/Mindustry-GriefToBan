@@ -255,6 +255,7 @@ var FN_NAMES = [
   "isLocalClientAdmin", "canSwitchTeam", "switchPlayerTeam", "openTeamPickerDialog", "hostLocale", "notifyHost", "checkHostLocaleMismatch", "isVirusCode", "playerByUuid",
   "targetOf", "playerByLastAccessed", "isLiquidTankName", "findSlagFeederForOilTank", "handleSlagOil", "stepOilTank",
   "onPeerChat", "scanVoteChat", "tryQueueAutoVoteYes", "broadcastThrottled",
+  "reportFirstAction", "queueClientTeleportBreak", "stepClientTeleportBreak",
 ];
 for (var fi = 0; fi < FN_NAMES.length; fi++) {
   F[FN_NAMES[fi]] = findFunction(clean, FN_NAMES[fi]);
@@ -789,13 +790,13 @@ ok(
 );
 (function () {
   var sw = bodyPos(F.firstBreakCheck, "!cfg0.bh.firstBreak");
-  var rc = bodyPos(F.firstBreakCheck, "firstRecent(p, cfg0.thInteractWindow)");
-  var tl = bodyPos(F.firstBreakCheck, "e.tile");
+  var rc = bodyPos(F.firstBreakCheck, "firstRecent(");
+  var rcBeg = bodyPos(F.firstBreakBegin, "firstRecent(");
   ok(
-    "firstBreakCheck 的时间窗沿用 thInteractWindow",
-    rc >= 0 && rc > sw && (tl < 0 || rc < tl),
-    "开关判断之后、取 e.tile 之前：if (!firstRecent(p, cfg0.thInteractWindow)) { firstClear(p); return; }（不新增设置项）",
-    "开关位置=" + sw + "，时间窗位置=" + rc + "，取 tile 位置=" + tl + "（" + fnLabel(F.firstBreakCheck) + "）"
+    "反拆家移除时间窗限制：未操控期间持续监控",
+    sw >= 0 && rc < 0 && rcBeg < 0,
+    "firstBreakBegin 与 firstBreakCheck 都不再受 firstRecent 时间窗限制，只要未操控（firstPending）就持续监控",
+    "firstBreakCheck firstRecent=" + rc + "，firstBreakBegin firstRecent=" + rcBeg + "（" + fnLabel(F.firstBreakCheck) + "）"
   );
 })();
 ok(
@@ -863,11 +864,11 @@ ok(
   );
 })();
 ok(
-  "ui 说明提到库存还原与时间窗",
-  UI_SRC.ok && UI_SRC.text.indexOf("物品与液体") >= 0 && UI_SRC.text.indexOf("多次交互") >= 0,
-  "gtb-ui.js 的 firstBreak 说明要有「物品与液体」与「多次交互」（用户能看到行为边界）",
+  "ui 说明提到库存还原与持续监控（无时间窗）",
+  UI_SRC.ok && UI_SRC.text.indexOf("物品与液体") >= 0 && UI_SRC.text.indexOf("无时间窗限制") >= 0,
+  "gtb-ui.js 的 firstBreak 说明要有「物品与液体」与「无时间窗限制」（用户能看到行为边界）",
   UI_SRC.ok
-    ? "ui 说明缺「物品与液体」或「多次交互」（" + whereIn(UI_SRC, "behaviorRow") + "）"
+    ? "ui 说明缺「物品与液体」或「无时间窗限制」（" + whereIn(UI_SRC, "behaviorRow") + "）"
     : "读不到 " + UI_SRC.rel + "：" + UI_SRC.err
 );
 
@@ -1211,7 +1212,7 @@ ok(
     F.switchPlayerTeam != null &&
     inBody(F.switchPlayerTeam, "Call.adminRequest(") &&
     inBody(F.switchPlayerTeam, "switchTeam") &&
-    inBody(F.clientTrigger, "switchPlayerTeam(") &&
+    inBody(F.clientTrigger, '"switchTeam"') &&
     inBody(F.drainChatQueue, "switchPlayerTeam(") &&
     F.openTeamPickerDialog != null &&
     inBody(F.openTeamPickerDialog, "closeOnBack(") &&
@@ -1221,11 +1222,12 @@ ok(
     inBody(F.checkHostLocaleMismatch, "LIB.localeMatches(") &&
     inBody(F.checkHostLocaleMismatch, "notifyHost(") &&
     inBody(F.onJoin, "checkHostLocaleMismatch(") &&
+    LIB_SRC.ok &&
+    LIB_SRC.text.indexOf('"@team derelict"') >= 0 &&
     UI_SRC.ok &&
-    UI_SRC.text.indexOf("clientAdminSwitch") >= 0 &&
     UI_SRC.text.indexOf("langMismatchNotice") >= 0 &&
     UI_SRC.text.indexOf("openTeamPicker") >= 0,
-  "switchPlayerTeam / openTeamPickerDialog / checkHostLocaleMismatch 与 gtb-ui clientAdminSwitch / langMismatchNotice / openTeamPicker 就位",
+  "switchPlayerTeam / openTeamPickerDialog / checkHostLocaleMismatch 与默认 @team derelict / langMismatchNotice / openTeamPicker 就位",
   "从机管理员切队或非房主语言提示契约缺失"
 );
 
@@ -1265,6 +1267,77 @@ ok(
   "onPeerChat / PlayerChatEvent / scanVoteChat / tryQueueAutoVoteYes('/vote y') / GTB_LOCALE_NOTICED / broadcastThrottled / clientAutoVoteYes 就位",
   "防重复提醒或自动 /vote y 契约缺失"
 );
+
+ok(
+  "onConfig 纳入首动反拆家且汇报进服玩家首次操控（reportFirstAction / firstActionNotice）",
+  F.reportFirstAction != null &&
+    inBody(F.reportFirstAction, "LIB.textFirstAction(") &&
+    inBody(F.onConfig, "cfg0.bh.firstBreak === true") &&
+    inBody(F.onConfig, "reportFirstAction(") &&
+    inBody(F.onBuildEnd, "reportFirstAction(") &&
+    inBody(F.bindEvents, "reportFirstAction(") &&
+    UI_SRC.ok &&
+    UI_SRC.text.indexOf("firstActionNotice") >= 0,
+  "onConfig 判 firstBreak，reportFirstAction 在建/拆/改配置/控单位/指挥处汇报，gtb-ui 提供 firstActionNotice 开关",
+  "首动改配置或首次操控汇报契约缺失"
+);
+
+ok(
+  "规则放行自己（exemptSelf）开关与从机自测/冷却日志契约",
+  F.isTrusted != null &&
+    inBody(F.isTrusted, "cfg().exemptSelf === false") &&
+    F.isTrustedOwner != null &&
+    inBody(F.isTrustedOwner, "owner.self === true") &&
+    F.clientTrigger != null &&
+    inBody(F.clientTrigger, "cfg0.exemptSelf !== false") &&
+    inBody(F.clientTrigger, '"cooldown"') &&
+    UI_SRC.ok &&
+    UI_SRC.text.indexOf("exemptSelf") >= 0,
+  "isTrusted / isTrustedOwner / clientTrigger 支持 exemptSelf=false 且记录 cooldown 跳过日志，gtb-ui 提供 exemptSelf 开关",
+  "exemptSelf 或冷却日志契约缺失"
+);
+
+ok(
+  "从机反熊瞬移拆除危险建筑（clientTeleportBreak）契约",
+  F.queueClientTeleportBreak != null &&
+    F.stepClientTeleportBreak != null &&
+    inBody(F.stepReactor, "queueClientTeleportBreak(") &&
+    inBody(F.handleBlastGen, "queueClientTeleportBreak(") &&
+    inBody(F.checkReactorNear, "queueClientTeleportBreak(") &&
+    inBody(F.tick, "stepClientTeleportBreak(") &&
+    inBody(F.drainChatQueue, "client chat sent:") &&
+    UI_SRC.ok &&
+    UI_SRC.text.indexOf("clientTeleportBreak") >= 0,
+  "queueClientTeleportBreak / stepClientTeleportBreak 覆盖钍反与爆混发电机，tick 驱动且带发送日志，gtb-ui 提供 clientTeleportBreak 开关",
+  "clientTeleportBreak 契约缺失"
+);
+
+(function () {
+  var libExports = require(path.join(ROOT, "GriefToBan", "scripts", "gtb-lib.js"));
+  var missing = [];
+  var reMain = /\bLIB\.([A-Za-z0-9_]+)/g;
+  var mMain;
+  while ((mMain = reMain.exec(clean)) !== null) {
+    if (mMain[1] !== "isVirusProbe" && libExports[mMain[1]] === undefined && missing.indexOf("LIB." + mMain[1]) < 0) {
+      missing.push("LIB." + mMain[1]);
+    }
+  }
+  if (UI_SRC.ok) {
+    var reUi = /\bL\.([A-Za-z0-9_]+)/g;
+    var mUi;
+    while ((mUi = reUi.exec(UI_SRC.text)) !== null) {
+      if (libExports[mUi[1]] === undefined && missing.indexOf("L." + mUi[1]) < 0) {
+        missing.push("L." + mUi[1]);
+      }
+    }
+  }
+  ok(
+    "main.js / gtb-ui.js 引用的 LIB.* / L.* 均已在 gtb-lib.js 导出",
+    missing.length === 0,
+    "0 个未导出属性",
+    missing.length === 0 ? "0 个" : missing.join(", ")
+  );
+})();
 
 (function () {
   // 检查 GriefToBan/scripts/*.js 不含正则字面量（Rhino v160.7 会 FAILED ASSERTION）

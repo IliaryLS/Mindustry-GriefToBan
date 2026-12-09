@@ -554,6 +554,7 @@ function buildHeader(c, st){
 function buildGeneralTab(c, st){
     card(TSTR("gtb.card.basic", "基础控制"), function(){
         checkRow(TSTR("gtb.opt.enable", "启用 Grief to Ban"), c.enable === true, L.KEYS.enable, null, null, true);
+        checkRow(TSTR("gtb.opt.exemptSelf", "规则放行自己"), c.exemptSelf === true, L.KEYS.exemptSelf);
         checkRow(TSTR("gtb.opt.vanillaBan", "同步写入原版封禁列表"), c.vanillaBan === true, L.KEYS.vanillaBan);
         var n = 0;
         try { n = L.toInt(st.vanillaBanN, 0); } catch(e){ n = 0; }
@@ -709,7 +710,7 @@ function buildBehaviors(c){
         }
         var trow2 = newRow();
         if(!nil(trow2)){
-            addNumField(trow2, TSTR("gtb.opt.winSec", "窗口长度"), c.thInteractWindow, L.KEYS.thInteractWindow, 2, 120, TSTR("gtb.unit.sec", "秒"), 78);
+            addNumField(trow2, TSTR("gtb.opt.winSec", "窗口长度"), c.thInteractWindow, L.KEYS.thInteractWindow, 1, 120, TSTR("gtb.unit.sec", "秒"), 78);
             addRow(trow2);
         }
     }, tipScript);
@@ -742,9 +743,10 @@ function buildBehaviors(c){
     }, tipAfk);
 
     var tipBreak = TSTR("gtb.card.break.tip",
-        "刚进服什么正常建设都不做、第一个动作就拆建筑的玩家，\n大概率就是专门进来拆家的。\n开始拆除瞬间即拉黑，并原地完整还原建筑（含配置、物品与液体）；仅限「多次交互」时间窗内。");
+        "玩家进服后只要尚未进行正常建造/控单位等操控，就会持续监控（无时间窗限制）：\n第一个动作就拆除建筑或偷偷更改方块配置，立即拉黑并还原被拆建筑（含配置、物品与液体）。");
     card(TSTR("gtb.card.break", "反拆家"), function(){
         behaviorRow(c, "firstBreak", TSTR("gtb.opt.firstBreak", "反拆家"));
+        checkRow(TSTR("gtb.opt.firstActionNotice", "汇报进服玩家首次操控"), c.firstActionNotice === true, L.KEYS.firstActionNotice);
     }, tipBreak);
 }
 
@@ -1504,8 +1506,8 @@ function buildClientTab(c, st){
 
     card(TSTR("gtb.card.client", "从机反熊"), function(){
         checkRow(TSTR("gtb.opt.clientAntiGrief", "启用从机反熊"), c.clientAntiGrief === true, L.KEYS.clientAntiGrief, null, null, true);
-        checkRow(TSTR("gtb.opt.clientAdminSwitch", "管理员身份自动切队旁观"), c.clientAdminSwitch === true, L.KEYS.clientAdminSwitch);
         checkRow(TSTR("gtb.opt.clientAutoVoteYes", "已有投票时自动 /vote y 同意"), c.clientAutoVoteYes === true, L.KEYS.clientAutoVoteYes);
+        checkRow(TSTR("gtb.opt.clientTeleportBreak", "瞬移拆除危险建筑（钍反 / 涡轮 / 火电）"), c.clientTeleportBreak === true, L.KEYS.clientTeleportBreak);
         numRow(TSTR("gtb.opt.clientCooldown", "触发冷却"), c.clientCooldown, L.KEYS.clientCooldown, 5, 300, TSTR("gtb.unit.sec", "秒"));
         if(!nil(st) && st.authority === false && st.localAdmin === true){
             subLine(TSTR("gtb.client.adminReady", "[green]当前拥有服务器管理员权限，触发规则时可直接切换目标队伍。"));

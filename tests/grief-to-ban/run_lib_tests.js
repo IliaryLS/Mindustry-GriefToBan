@@ -438,9 +438,9 @@ eq("readConfig 默认 langs 空串", cfgDef.langs, "");
 eq("readConfig 默认 blacklist 空数组", cfgDef.blacklist, []);
 eq("readConfig 默认 watch 空数组", cfgDef.watch, []);
 eq("readConfig 默认 bh 全 true", cfgDef.bh, bhAllTrue);
-eq("readConfig 默认 thInteractCount", cfgDef.thInteractCount, 40);
-eq("readConfig 默认 thInteractWarn", cfgDef.thInteractWarn, 20);
-eq("readConfig 默认 thInteractWindow", cfgDef.thInteractWindow, 5);
+eq("readConfig 默认 thInteractCount", cfgDef.thInteractCount, 8);
+eq("readConfig 默认 thInteractWarn", cfgDef.thInteractWarn, 4);
+eq("readConfig 默认 thInteractWindow", cfgDef.thInteractWindow, 1);
 eq("readConfig 默认 thReactorNear", cfgDef.thReactorNear, 30);
 eq("readConfig 默认 afkMinutes", cfgDef.afkMinutes, 3);
 eq("readConfig 默认 votekick", cfgDef.votekick, true);
@@ -476,17 +476,17 @@ eq(
   3
 );
 eq(
-  "thInteractCount 'abc' -> 40（默认）",
+  "thInteractCount 'abc' -> 8（默认）",
   L.readConfig(mkRead({ [L.KEYS.thInteractCount]: "abc" })).thInteractCount,
-  40
+  8
 );
 eq("thInteractWarn 0 -> 1（下界）", L.readConfig(mkRead({ [L.KEYS.thInteractWarn]: 0 })).thInteractWarn, 1);
 eq("thInteractWarn '999' -> 500（上界）", L.readConfig(mkRead({ [L.KEYS.thInteractWarn]: "999" })).thInteractWarn, 500);
-eq("thInteractWarn 'abc' -> 20（默认）", L.readConfig(mkRead({ [L.KEYS.thInteractWarn]: "abc" })).thInteractWarn, 20);
+eq("thInteractWarn 'abc' -> 4（默认）", L.readConfig(mkRead({ [L.KEYS.thInteractWarn]: "abc" })).thInteractWarn, 4);
 eq(
-  "thInteractWindow '1' -> 2（下界）",
-  L.readConfig(mkRead({ [L.KEYS.thInteractWindow]: "1" })).thInteractWindow,
-  2
+  "thInteractWindow '0' -> 1（下界）",
+  L.readConfig(mkRead({ [L.KEYS.thInteractWindow]: "0" })).thInteractWindow,
+  1
 );
 eq(
   "thInteractWindow '999' -> 120（上界）",
@@ -635,9 +635,9 @@ eq("BH_KEYS 顺序与默认一致", L.BH_KEYS, ["interact", "virus", "reactorNea
 // ================================================================ 反脚本交互与搜索过滤
 sec("反脚本交互阈值与名单过滤");
 
-eq("interactWarnThreshold 默认 40 -> 20", L.interactWarnThreshold(40), 20);
+eq("interactWarnThreshold 默认 8 -> 4", L.interactWarnThreshold(8), 4);
 eq("interactWarnThreshold 传入自定义 warn 10 -> 10", L.interactWarnThreshold(40, 10), 10);
-eq("interactWarnThreshold 小上限 10 无自定义 -> 9", L.interactWarnThreshold(10), 9);
+eq("interactWarnThreshold 小上限 3 无自定义 -> 2", L.interactWarnThreshold(3), 2);
 eq("interactAction(19, 40, 20) -> none", L.interactAction(19, 40, 20), "none");
 eq("interactAction(20, 40, 20) -> warn", L.interactAction(20, 40, 20), "warn");
 eq("interactAction(39, 40, 20) -> warn", L.interactAction(39, 40, 20), "warn");
@@ -754,9 +754,10 @@ eq("KEYS.clientCmds", L.KEYS.clientCmds, "grief-to-ban.client-cmds");
 eq("KEYS.clientCooldown", L.KEYS.clientCooldown, "grief-to-ban.client-cooldown");
 eq("DEFAULTS.clientAntiGrief 默认关闭", L.DEFAULTS.clientAntiGrief, false);
 eq("DEFAULTS.clientCooldown 默认 30 秒", L.DEFAULTS.clientCooldown, 30);
-eq("DEFAULTS.clientCmds 含 2 条默认流程", L.DEFAULTS.clientCmds, [
+eq("DEFAULTS.clientCmds 含 3 条默认流程", L.DEFAULTS.clientCmds, [
   "[GTBDetect]:zoom:{pos}",
-  "/votekick #{id} [GTBAutoVote][red]:planeOutline:[] {reason}"
+  "/votekick #{id} [GTBAutoVote][red]:planeOutline:[] {reason}",
+  "@team derelict"
 ]);
 
 eq("parseStringArray 正常解析 JSON 数组", L.parseStringArray('["a","b"]', ["x"]), ["a", "b"]);
@@ -783,7 +784,7 @@ eq(
 const defClientCfg = L.readConfig(function () { return undefined; });
 eq("readConfig clientAntiGrief 默认 false", defClientCfg.clientAntiGrief, false);
 eq("readConfig clientCooldown 默认 30", defClientCfg.clientCooldown, 30);
-eq("readConfig clientCmds 默认 2 条", defClientCfg.clientCmds, L.DEFAULTS.clientCmds);
+eq("readConfig clientCmds 默认 3 条", defClientCfg.clientCmds, L.DEFAULTS.clientCmds);
 
 const clampLowCfg = L.readConfig(function (k) {
   if (k === L.KEYS.clientAntiGrief) return true;
@@ -805,7 +806,7 @@ sec("v0.3.1 切队与语言不符提示: KEYS / DEFAULTS / localeMatches / textL
 
 eq("KEYS.clientAdminSwitch", L.KEYS.clientAdminSwitch, "grief-to-ban.client-admin-switch");
 eq("KEYS.langMismatchNotice", L.KEYS.langMismatchNotice, "grief-to-ban.lang-mismatch-notice");
-eq("DEFAULTS.clientAdminSwitch 默认开启", L.DEFAULTS.clientAdminSwitch, true);
+eq("DEFAULTS.clientAdminSwitch 默认关闭（已并入 clientCmds）", L.DEFAULTS.clientAdminSwitch, false);
 eq("DEFAULTS.langMismatchNotice 默认开启", L.DEFAULTS.langMismatchNotice, true);
 
 eq("localeMatches 相同语言 en/en -> true", L.localeMatches("en", "en"), true);
@@ -825,22 +826,40 @@ eq("parseAdminActionCmd 非指令普通聊天 -> null", L.parseAdminActionCmd("/
 eq("parseAdminActionCmd @teamwork 前缀不误匹配 -> null", L.parseAdminActionCmd("@teamwork"), null);
 
 const v031DefCfg = L.readConfig(function () { return undefined; });
-eq("readConfig clientAdminSwitch 默认 true", v031DefCfg.clientAdminSwitch, true);
+eq("readConfig clientAdminSwitch 默认 false", v031DefCfg.clientAdminSwitch, false);
 eq("readConfig clientAutoVoteYes 默认 false", v031DefCfg.clientAutoVoteYes, false);
 eq("readConfig langMismatchNotice 默认 true", v031DefCfg.langMismatchNotice, true);
 
 const v031OffCfg = L.readConfig(function (k) {
-  if (k === L.KEYS.clientAdminSwitch) return false;
+  if (k === L.KEYS.clientAdminSwitch) return true;
   if (k === L.KEYS.clientAutoVoteYes) return true;
   if (k === L.KEYS.langMismatchNotice) return "false";
   return undefined;
 });
-eq("readConfig clientAdminSwitch=false", v031OffCfg.clientAdminSwitch, false);
+eq("readConfig clientAdminSwitch=true", v031OffCfg.clientAdminSwitch, true);
 eq("readConfig clientAutoVoteYes=true", v031OffCfg.clientAutoVoteYes, true);
 eq("readConfig langMismatchNotice='false'", v031OffCfg.langMismatchNotice, false);
 
 eq("KEYS.clientAutoVoteYes", L.KEYS.clientAutoVoteYes, "grief-to-ban.client-auto-vote-yes");
+eq("KEYS.firstActionNotice", L.KEYS.firstActionNotice, "grief-to-ban.first-action-notice");
+eq("KEYS.exemptSelf", L.KEYS.exemptSelf, "grief-to-ban.exempt-self");
+eq("KEYS.clientTeleportBreak", L.KEYS.clientTeleportBreak, "grief-to-ban.client-teleport-break");
 eq("DEFAULTS.clientAutoVoteYes 默认 false", L.DEFAULTS.clientAutoVoteYes, false);
+eq("DEFAULTS.firstActionNotice 默认 true", L.DEFAULTS.firstActionNotice, true);
+eq("DEFAULTS.exemptSelf 默认 true", L.DEFAULTS.exemptSelf, true);
+eq("DEFAULTS.clientTeleportBreak 默认 false", L.DEFAULTS.clientTeleportBreak, false);
+eq("readConfig firstActionNotice 默认 true", v031DefCfg.firstActionNotice, true);
+eq("readConfig exemptSelf 默认 true", v031DefCfg.exemptSelf, true);
+eq("readConfig clientTeleportBreak 默认 false", v031DefCfg.clientTeleportBreak, false);
+const exSelfOffCfg = L.readConfig(function (k) {
+  if (k === L.KEYS.exemptSelf) return false;
+  if (k === L.KEYS.clientTeleportBreak) return true;
+  return undefined;
+});
+eq("readConfig exemptSelf=false", exSelfOffCfg.exemptSelf, false);
+eq("readConfig clientTeleportBreak=true", exSelfOffCfg.clientTeleportBreak, true);
+const faMsg = L.textFirstAction("[red]Bob", "建造 机械钻头 (10,20)");
+ok("textFirstAction 包含玩家名与详情", faMsg.indexOf("Bob") >= 0 && faMsg.indexOf("建造 机械钻头 (10,20)") >= 0, "Bob + detail", faMsg);
 eq("chunkKey(25, 39, 10)", L.chunkKey(25, 39, 10), "2,3");
 eq("parseDetectCoords 解析 [GTBDetect]+坐标", L.parseDetectCoords("[scarlet]Bob: [GTBDetect]\uE88A(42, 99)"), { x: 42, y: 99, chunk: "4,9" });
 eq("parseDetectCoords 无坐标返回 chunk='' ", L.parseDetectCoords("[GTBDetect]\uE88A"), { x: -1, y: -1, chunk: "" });
@@ -849,6 +868,8 @@ eq("parseVoteChatLine active", L.parseVoteChatLine("[lightgray]Bob has voted on 
 eq("parseVoteChatLine gtbVote", L.parseVoteChatLine("Reason: [GTBAutoVote][red]\uE81A reactor"), { kind: "gtbVote", target: "", isGtb: true });
 eq("parseVoteChatLine ended passed", L.parseVoteChatLine("[orange]Vote passed.[scarlet] Alice will be banned"), { kind: "ended", target: "" });
 eq("parseVoteChatLine 普通聊天 -> null", L.parseVoteChatLine("just chatting"), null);
+eq("startsWith 导出可用", L.startsWith("/votekick #1", "/votekick"), true);
+eq("startsWith 不匹配 -> false", L.startsWith("hello", "/votekick"), false);
 
 // ================================================================ 汇总
 function summary() {

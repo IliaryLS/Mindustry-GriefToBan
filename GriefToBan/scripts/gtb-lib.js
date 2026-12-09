@@ -30,7 +30,10 @@ var K = {
     clientCooldown: P + "client-cooldown",
     clientAdminSwitch: P + "client-admin-switch",
     clientAutoVoteYes: P + "client-auto-vote-yes",
-    langMismatchNotice: P + "lang-mismatch-notice"
+    langMismatchNotice: P + "lang-mismatch-notice",
+    firstActionNotice: P + "first-action-notice",
+    exemptSelf: P + "exempt-self",
+    clientTeleportBreak: P + "client-teleport-break"
 };
 
 var BH_KEYS = ["interact", "virus", "reactorNear", "reactorBoom", "blastGen", "afk", "firstBreak"];
@@ -41,9 +44,9 @@ var DEFAULTS = {
     langMode: "off",
     langs: "",
     bh: { interact: true, virus: true, reactorNear: true, reactorBoom: true, blastGen: true, afk: true, firstBreak: true },
-    thInteractCount: 40,
-    thInteractWarn: 20,
-    thInteractWindow: 5,
+    thInteractCount: 8,
+    thInteractWarn: 4,
+    thInteractWindow: 1,
     thReactorNear: 30,
     afkMinutes: 3,
     votekick: true,
@@ -54,12 +57,16 @@ var DEFAULTS = {
     clientAntiGrief: false,
     clientCmds: [
         "[GTBDetect]:zoom:{pos}",
-        "/votekick #{id} [GTBAutoVote][red]:planeOutline:[] {reason}"
+        "/votekick #{id} [GTBAutoVote][red]:planeOutline:[] {reason}",
+        "@team derelict"
     ],
     clientCooldown: 30,
-    clientAdminSwitch: true,
+    clientAdminSwitch: false,
     clientAutoVoteYes: false,
-    langMismatchNotice: true
+    langMismatchNotice: true,
+    firstActionNotice: true,
+    exemptSelf: true,
+    clientTeleportBreak: false
 };
 
 // ---------------------------------------------------------------- 多语言 / 模板
@@ -501,7 +508,7 @@ function langHit(cfg, locale) {
 function interactWarnThreshold(limit, warnOpt) {
     var lim = clampInt(limit, 3, 500, DEFAULTS.thInteractCount);
     if (warnOpt != null) return clampInt(warnOpt, 1, 500, DEFAULTS.thInteractWarn);
-    var defW = clampInt(DEFAULTS.thInteractWarn, 1, 500, 20);
+    var defW = clampInt(DEFAULTS.thInteractWarn, 1, 500, 4);
     if (lim <= defW) return lim > 1 ? lim - 1 : 1;
     return defW;
 }
@@ -630,6 +637,10 @@ function textLangMismatch(name, playerLocale, hostLocale) {
     return textPrefix() + COLOR.warn + tr("gtb.msg.langMismatch", "玩家 " + COLOR.plain + "{0}" + COLOR.warn + " 语言（{1}）与房主（{2}）不符。", safeName(name), langLabel(playerLocale), langLabel(hostLocale));
 }
 
+function textFirstAction(name, detail) {
+    return textPrefix() + COLOR.info + tr("gtb.msg.firstAction", "玩家 " + COLOR.plain + "{0}" + COLOR.info + " 进服首次操控：{1}", safeName(name), detail == null ? "" : String(detail));
+}
+
 // 行为原因（写进黑名单 reason 字段，也广播给全服）
 var REASON = {
     interact: "高频恶意交互",
@@ -704,7 +715,7 @@ function readConfig(read) {
     cfg.bh = parseBehaviors(read(K.bh));
     cfg.thInteractCount = clampInt(read(K.thInteractCount), 3, 500, DEFAULTS.thInteractCount);
     cfg.thInteractWarn = clampInt(read(K.thInteractWarn), 1, 500, DEFAULTS.thInteractWarn);
-    cfg.thInteractWindow = clampInt(read(K.thInteractWindow), 2, 120, DEFAULTS.thInteractWindow);
+    cfg.thInteractWindow = clampInt(read(K.thInteractWindow), 1, 120, DEFAULTS.thInteractWindow);
     cfg.thReactorNear = clampInt(read(K.thReactorNear), 1, 200, DEFAULTS.thReactorNear);
     cfg.afkMinutes = clampInt(read(K.afkMinutes), 1, 120, DEFAULTS.afkMinutes);
     cfg.votekick = boolOf(read(K.votekick), DEFAULTS.votekick);
@@ -719,6 +730,9 @@ function readConfig(read) {
     cfg.clientAdminSwitch = boolOf(read(K.clientAdminSwitch), DEFAULTS.clientAdminSwitch);
     cfg.clientAutoVoteYes = boolOf(read(K.clientAutoVoteYes), DEFAULTS.clientAutoVoteYes);
     cfg.langMismatchNotice = boolOf(read(K.langMismatchNotice), DEFAULTS.langMismatchNotice);
+    cfg.firstActionNotice = boolOf(read(K.firstActionNotice), DEFAULTS.firstActionNotice);
+    cfg.exemptSelf = boolOf(read(K.exemptSelf), DEFAULTS.exemptSelf);
+    cfg.clientTeleportBreak = boolOf(read(K.clientTeleportBreak), DEFAULTS.clientTeleportBreak);
     return cfg;
 }
 
@@ -906,6 +920,7 @@ module.exports = {
     interactAction: interactAction,
     matchesPlayerQuery: matchesPlayerQuery,
     trimStr: trimStr,
+    startsWith: startsWith,
     lower: lower,
     stripTags: stripTags,
     safeName: safeName,
@@ -950,6 +965,7 @@ module.exports = {
     textVoteBack: textVoteBack,
     textInfo: textInfo,
     textLangMismatch: textLangMismatch,
+    textFirstAction: textFirstAction,
     cmpVersion: cmpVersion,
     newerAvailable: newerAvailable,
     readConfig: readConfig,
