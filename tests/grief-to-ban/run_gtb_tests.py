@@ -15,7 +15,8 @@
   probe = python tests/grief-to-ban/run_server_probe.py（真机 v160 服务端加载模组 + selfTest）
 
 退出码：
-  0 = 全部通过（含 node 缺失 / jar 缺失导致的 SKIP）
+  0 = 全部通过
+  3 = 请求的阶段缺少依赖（SKIP）
   1 = 任一阶段失败 / 测试脚本缺失
   2 = 命令行用法错误（argparse 默认）
 
@@ -223,6 +224,8 @@ def stage_probe() -> str:
     if result.stderr and result.stderr.strip():
         print("server probe stderr:")
         print(indent(result.stderr.strip()))
+    if result.returncode == 3:
+        return "skipped"
     if result.returncode != 0:
         print("server probe: rc " + str(result.returncode) + "（" + rel(PROBE_SCRIPT) + "）")
         return "failed"
@@ -276,6 +279,10 @@ def main(argv: list[str] | None = None) -> int:
     if failed:
         print("GTB tests: FAILED（{}）".format(", ".join(failed)))
         return 1
+    skipped = [name for name in stages if results[name] == "skipped"]
+    if skipped:
+        print("GTB tests: SKIP (" + ", ".join(skipped) + ")")
+        return 3
     print("GTB tests: OK")
     return 0
 

@@ -3,12 +3,13 @@
 """GriefToBan 服务端加载探针：拿官方 server jar 真实加载模组，验证脚本能在 Rhino 里跑起来。
 
 用法：python -X utf8 tests/grief-to-ban/run_server_probe.py
-  rc 0 = 模组加载 + 自检全绿（或 jar/java 缺失导致的 SKIP）
-  rc 1 = 模组没加载 / 自检失败 / 脚本在 Rhino 里报错
+  rc 0 = 模组加载 + 自检全绿
+  rc 3 = SKIP（缺少 jar/java）
+  rc 1 = 模组没加载 / 自检失败 / 服务端运行失败
 
 做的事：
   1. 定位仓库根、out/_server160.jar、out/jre21 里的 java（没有就退回 PATH 的 java）；
-  2. 清空重建 out/_gtb_probe/，把 GriefToBan/ 拷进 <workdir>/config/mods/GriefToBan；
+  2. 创建独立临时目录，把 GriefToBan/ 拷进 <workdir>/config/mods/GriefToBan；
   3. 用 GTB_SELFTEST=1 起服务端（cwd=workdir），逐行读输出写 server.log；
      模组自带自检会在启动时跑完并 Core.app.exit()，不用跟控制台菜单交互；
   4. 日志里必须同时出现 '[GTB] Grief to Ban v0.3.1 已加载' 与 '[GTB] selftest OK'。
@@ -23,6 +24,7 @@ import queue
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -31,11 +33,9 @@ ROOT = Path(__file__).resolve().parents[2]
 MOD_SRC = ROOT / "GriefToBan"
 JAR = ROOT / "out" / "_server160.jar"
 JAVA_BUNDLED = ROOT / "out" / "jre21" / "jdk-21.0.5+11-jre" / "bin" / "java.exe"
-PROBE_DIR = ROOT / "out" / "_gtb_probe"
-LOG_PATH = PROBE_DIR / "server.log"
+PROBE_DIR = Path(tempfile.gettempdir())
 
 TIMEOUT_S = 120.0   # 起服务端 + 跑自检的总预算
-GRACE_S = 3.0       # 看到 selftest OK/FAIL 后再收 3 秒日志
 KILL_WAIT_S = 10.0
 
 # 判定用标记（只匹配 ASCII 片段，绕开中文编码差异；完整中文行另外打印）
@@ -85,11 +85,11 @@ def ignore_pycache(_dir, names):
 
 
 def prepare_workdir(layout: str) -> Path:
-    """清空重建 out/_gtb_probe/，把模组拷到 <workdir>/<layout>/GriefToBan。"""
-    shutil.rmtree(str(PROBE_DIR), ignore_errors=True)
-    workdir = PROBE_DIR
+    """创建独立临时目录，把模组拷到 <workdir>/<layout>/GriefToBan。"""
+    workdir = Path(tempfile.mkdtemp(prefix="gtb-probe-", dir=PROBE_DIR))
     mods_root = workdir.joinpath(*layout.split("/"))
     mods_root.mkdir(parents=True, exist_ok=True)
+    print("[probe] log = " + str(workdir / "server.log"))
     shutil.copytree(str(MOD_SRC), str(mods_root / "GriefToBan"), ignore=ignore_pycache)
     # Mindustry 起服务端时会自己建 config/（settings.bin、logs/、saves/ 等）
     return workdir
@@ -106,18 +106,6 @@ def _reader(stream, sink: "queue.Queue") -> None:
         sink.put(None)  # EOF 哨兵
 
 
-def hard_kill(pid: int, label: str = "") -> None:
-    """只针对我们自己起的 pid 收尾（Windows 上没有 psutil 也能用）。"""
-    if os.name != "nt":
-        return
-    try:
-        subprocess.run(["taskkill", "/PID", str(pid), "/F"],
-                       capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", timeout=30)
-    except Exception:
-        pass
-
-
 def run_server(java: str, jar: str, workdir: Path) -> dict:
     """起一次服务端，边读边写 server.log，返回结果字典。"""
     log_path = workdir / "server.log"
@@ -125,6 +113,8 @@ def run_server(java: str, jar: str, workdir: Path) -> dict:
     argv = [java, "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-jar", str(jar)]
     env = dict(os.environ)
     env["GTB_SELFTEST"] = "1"
+    env["APPDATA"] = str(workdir)
+    env["XDG_DATA_HOME"] = str(workdir)
 
     print("[probe] workdir = " + rel(workdir))
     print("[probe] cmd     = " + " ".join(argv))
@@ -147,7 +137,6 @@ def run_server(java: str, jar: str, workdir: Path) -> dict:
     threading.Thread(target=_reader, args=(proc.stdout, sink), daemon=True).start()
 
     deadline = time.monotonic() + TIMEOUT_S
-    marker_at = None
     timed_out = False
     eof = False
 
@@ -169,27 +158,12 @@ def run_server(java: str, jar: str, workdir: Path) -> dict:
             lines.append(line)
             log.write(line)
             log.flush()
-            if marker_at is None and (SELFTEST_OK in line or SELFTEST_FAIL in line):
-                marker_at = time.monotonic()
-            if marker_at is not None and time.monotonic() - marker_at >= GRACE_S:
-                break
-            if eof:
-                break
-
-    # 干净收尾：先让它自己退（自检里已经 Core.app.exit()），再 terminate/kill
-    if proc.poll() is None:
-        try:
-            proc.terminate()
-            proc.wait(timeout=KILL_WAIT_S)
-        except subprocess.TimeoutExpired:
-            try:
-                proc.kill()
-                proc.wait(timeout=KILL_WAIT_S)
-            except Exception:
-                pass
-        except Exception:
-            pass
-    hard_kill(proc.pid)
+    try:
+        proc.wait(timeout=KILL_WAIT_S if eof else 0)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        proc.kill()
+        proc.wait(timeout=KILL_WAIT_S)
     for stream in (proc.stdout, proc.stdin):
         try:
             if stream is not None:
@@ -213,9 +187,9 @@ def judge(text: str) -> dict:
             "selftest_fail": i_fail >= 0, "i_load": i_load, "i_ok": i_ok, "i_fail": i_fail}
 
 
-def dump_tail(lines, n=80) -> None:
+def dump_tail(lines, log_path, n=80) -> None:
     tail = lines[-n:]
-    print("---- 日志最后 {} 行（{}）----".format(len(tail), rel(LOG_PATH)))
+    print("---- 日志最后 {} 行（{}）----".format(len(tail), rel(log_path)))
     for line in tail:
         sys.stdout.write(line if line.endswith("\n") else line + "\n")
 
@@ -258,7 +232,8 @@ def main() -> int:
     if missing:
         print("缺：" + "；".join(missing))
         print("GTB server probe: SKIP (missing " + ", ".join(missing) + ")")
-        return 0
+        return 3
+    PROBE_DIR.mkdir(parents=True, exist_ok=True)
     print("[probe] java    = " + java_note)
     print("[probe] jar     = " + rel(JAR))
 
@@ -284,16 +259,13 @@ def main() -> int:
             print("[probe] 日志里有 GTB 字样：模组已被加载，问题在自检，不再换目录重试")
             break
         print("[probe] 第一次没被加载：没有 GTB 输出，换第二种目录再试一次")
-        try:
-            os.replace(str(result["log"]), str(result["log"].with_name("server.attempt1.log")))
-        except OSError:
-            pass
-
     text = result["text"]
     lines = result["lines"]
 
     # 成功：把模组加载行与自检明细打出来（selfTest 每条 ok xxx 都在里面）
-    if verdict["load"] and verdict["selftest_ok"]:
+    if (verdict["load"] and verdict["selftest_ok"] and not verdict["selftest_fail"]
+            and result["rc"] == 0 and not result["timed_out"]
+            and not any(" [E] " in line for line in lines)):
         print("[probe] 模组目录：<workdir>/" + str(used_layout) + "/GriefToBan（服务端接受这个位置）")
         print("---- 模组加载 / 自检关键行 ----")
         for line in lines:
@@ -319,12 +291,12 @@ def main() -> int:
         print("  命中：自检失败行（'" + SELFTEST_FAIL + "'）")
     if result["timed_out"]:
         print("  超时：{}s 内没等到自检结果".format(int(TIMEOUT_S)))
-    dump_tail(lines)
+    dump_tail(lines, result["log"])
     dump_noise(lines)
     dump_selftest(lines)
     if first_rc is not None and used_layout != LAYOUTS[0]:
         print("[probe] 两种目录都试过：{} 与 {}".format("、".join(LAYOUTS), "，均失败"))
-    print("GTB server probe: FAIL (mod not loaded / selftest failed)")
+    print("GTB server probe: FAIL (load, selftest, or server lifecycle)")
     return 1
 
 
