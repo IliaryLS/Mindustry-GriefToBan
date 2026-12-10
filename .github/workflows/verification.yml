@@ -1,0 +1,40 @@
+name: GTB verification
+on: [push, pull_request]
+
+jobs:
+  engine:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Fetch and verify Mindustry v160.7 server
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Invoke-WebRequest https://github.com/Anuken/Mindustry/releases/download/v160.7/server-release.jar -OutFile out/_server160.jar
+          $hash = (Get-FileHash out/_server160.jar -Algorithm SHA256).Hash
+          if ($hash -ne 'f7b899a4038b95b14a824d5f8993984f79d73baa3254c385b6538327f9c0befd') {
+            throw "Unexpected server JAR SHA-256: $hash"
+          }
+      - run: python -X utf8 tests/grief-to-ban/run_gtb_tests.py
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-logs-${{ matrix.os }}
+          path: ${{ runner.temp }}/gtb-probe-*/server.log
+          if-no-files-found: ignore
+      - name: Verify both archives and disposable install
+        shell: pwsh
+        run: ./tests/grief-to-ban/verify_package.ps1
